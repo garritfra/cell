@@ -201,6 +201,7 @@ mod tests {
             sheet.get_cell((2, 3)).unwrap().value,
             CellValue::Number(6.0)
         );
+    }
 
     #[test]
     fn write_csv_keeps_cell_text() {
