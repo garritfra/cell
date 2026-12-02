@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## [0.5.2](https://github.com/garritfra/cell/compare/v0.5.1...v0.5.2) - 2026-12-02
+
+### Added
+
+- add ROUND formula function ([#121](https://github.com/garritfra/cell/pull/121))
+
+### Fixed
+
+- *(help)* add missing c-visual entry ([#74](https://github.com/garritfra/cell/pull/74)) ([#129](https://github.com/garritfra/cell/pull/129))
+- *(csv)* open files whose rows have different field counts ([#131](https://github.com/garritfra/cell/pull/131))
+- *(core)* keep a total order when sorting columns that mix numbers and text ([#133](https://github.com/garritfra/cell/pull/133))
+- *(csv)* write cells back as they were read ([#130](https://github.com/garritfra/cell/pull/130))
+
 ### Added
 
 - `ROUND(number, [digits])` formula function (#119)
