@@ -1959,7 +1959,8 @@ mod tests {
             col: 0,
             ascending: true,
         });
-        app.process_action(Action::EditCell((0, 0), "3".into()));
+        // The formula moved to B2 with its row, so it now reads A2.
+        app.process_action(Action::EditCell((1, 0), "3".into()));
 
         assert_eq!(
             app.sheet.get_cell((1, 1)).map(|c| c.value.clone()),
