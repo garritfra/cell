@@ -1,3 +1,4 @@
+pub mod adjust;
 pub mod ast;
 pub mod deps;
 pub mod eval;
