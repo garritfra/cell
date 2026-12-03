@@ -156,12 +156,45 @@ mod tests {
         SheetEngine::new(&mut sheet, &mut deps).write_cell_raw_and_recalculate((0, 1), "=A1*10");
 
         SheetEngine::new(&mut sheet, &mut deps).sort_by_column_and_recalculate(0, true);
-        SheetEngine::new(&mut sheet, &mut deps).set_cell_raw_and_recalculate((0, 0), "3");
+        // The formula moved to B2 with its row, so it now reads A2.
+        SheetEngine::new(&mut sheet, &mut deps).set_cell_raw_and_recalculate((1, 0), "3");
 
         assert_eq!(
             sheet.get_cell((1, 1)).unwrap().value,
             CellValue::Number(30.0)
         );
+    }
+
+    #[test]
+    fn sort_keeps_formulas_on_their_rows() {
+        let mut sheet = Sheet::new();
+        let mut deps = DepGraph::new();
+        for (row, (name, qty, price)) in
+            [("Pear", "3", "2"), ("Apple", "1", "10"), ("Fig", "2", "5")]
+                .into_iter()
+                .enumerate()
+        {
+            sheet.set_cell((row, 0), name);
+            sheet.set_cell((row, 1), qty);
+            sheet.set_cell((row, 2), price);
+            sheet.set_cell((row, 3), &format!("=B{}*C{}", row + 1, row + 1));
+        }
+        SheetEngine::new(&mut sheet, &mut deps).rebuild_formulas_and_recalculate();
+
+        SheetEngine::new(&mut sheet, &mut deps).sort_by_column_and_recalculate(0, true);
+
+        let totals: Vec<_> = (0..3)
+            .map(|row| sheet.get_cell((row, 3)).unwrap().value.clone())
+            .collect();
+        assert_eq!(
+            totals,
+            vec![
+                CellValue::Number(10.0),
+                CellValue::Number(10.0),
+                CellValue::Number(6.0)
+            ]
+        );
+        assert_eq!(sheet.get_cell((2, 3)).unwrap().raw, "=B3*C3");
     }
 
     #[test]
