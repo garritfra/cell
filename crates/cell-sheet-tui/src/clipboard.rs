@@ -1,15 +1,17 @@
 use cell_sheet_core::formula::token::{tokenize, Token};
-use cell_sheet_core::model::{col_index_to_label, col_label_to_index};
+use cell_sheet_core::model::{col_index_to_label, col_label_to_index, CellPos};
 
+/// Each register keeps where it was yanked from, so a pasted formula's
+/// references move by the distance from there to where it is pasted.
 #[derive(Debug, Clone)]
 pub enum Register {
-    Cell(String),
-    Row(Vec<String>),
+    Cell(CellPos, String),
+    Row(usize, Vec<String>),
     /// Line-wise multi-row register produced by `[count]dd` / `[count]yy`
     /// when count > 1. Pastes line-wise (below for `p`, above for `P`),
     /// like vim's linewise register.
-    Rows(Vec<Vec<String>>),
-    Block(Vec<Vec<String>>),
+    Rows(usize, Vec<Vec<String>>),
+    Block(CellPos, Vec<Vec<String>>),
 }
 
 pub fn adjust_formula(raw: &str, row_delta: isize, col_delta: isize) -> String {
