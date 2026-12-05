@@ -248,7 +248,7 @@ impl App {
             }
             Action::YankCell(pos) => {
                 if let Some(cell) = self.sheet.get_cell(pos) {
-                    self.register = Some(Register::Cell(cell.raw.clone()));
+                    self.register = Some(Register::Cell(pos, cell.raw.clone()));
                 }
             }
             Action::YankRow { start, count } => {
@@ -264,7 +264,7 @@ impl App {
                             .unwrap_or_default();
                         cells.push(raw);
                     }
-                    self.register = Some(Register::Row(cells));
+                    self.register = Some(Register::Row(start, cells));
                 } else {
                     let mut rows: Vec<Vec<String>> = Vec::with_capacity(count);
                     for r in start..start.saturating_add(count) {
@@ -279,7 +279,7 @@ impl App {
                         }
                         rows.push(row_cells);
                     }
-                    self.register = Some(Register::Rows(rows));
+                    self.register = Some(Register::Rows(start, rows));
                 }
             }
             Action::YankRange { start, end } => {
@@ -297,7 +297,7 @@ impl App {
                     }
                     block.push(row_data);
                 }
-                self.register = Some(Register::Block(block));
+                self.register = Some(Register::Block(start, block));
             }
             Action::ClearRange { start, end } => {
                 let max_col = end.1.min(self.sheet.col_count.saturating_sub(1));
@@ -320,7 +320,7 @@ impl App {
                     }
                     block.push(row_data);
                 }
-                self.register = Some(Register::Block(block));
+                self.register = Some(Register::Block(start, block));
                 if !changes.is_empty() {
                     self.undo_stack.push(UndoEntry::MultiCellEdit { changes });
                     self.dirty = true;
@@ -347,7 +347,7 @@ impl App {
                         }
                         cells.push(raw);
                     }
-                    self.register = Some(Register::Row(cells));
+                    self.register = Some(Register::Row(start, cells));
                 } else {
                     let mut rows: Vec<Vec<String>> = Vec::with_capacity(count);
                     for r in start..start.saturating_add(count) {
@@ -366,7 +366,7 @@ impl App {
                         }
                         rows.push(row_cells);
                     }
-                    self.register = Some(Register::Rows(rows));
+                    self.register = Some(Register::Rows(start, rows));
                 }
                 if !changes.is_empty() {
                     self.undo_stack.push(UndoEntry::MultiCellEdit { changes });
@@ -381,8 +381,12 @@ impl App {
                     let mut changes: Vec<(CellPos, String, String)> = Vec::new();
                     self.begin_batch();
                     match reg {
-                        Register::Cell(raw) => {
-                            let adjusted = crate::clipboard::adjust_formula(raw, 0, 0);
+                        Register::Cell(from, raw) => {
+                            let adjusted = crate::clipboard::adjust_formula(
+                                raw,
+                                pos.0 as isize - from.0 as isize,
+                                pos.1 as isize - from.1 as isize,
+                            );
                             let old_raw = self
                                 .sheet
                                 .get_cell(pos)
@@ -393,7 +397,7 @@ impl App {
                                 self.write_cell_raw(pos, &adjusted);
                             }
                         }
-                        Register::Row(cells) => {
+                        Register::Row(from_row, cells) => {
                             // Row (yy/dd): p pastes on line below, P on current line
                             let dest_row = if is_after { pos.0 + 1 } else { pos.0 };
                             for (col, raw) in cells.iter().enumerate() {
@@ -402,7 +406,7 @@ impl App {
                                 }
                                 let adjusted = crate::clipboard::adjust_formula(
                                     raw,
-                                    dest_row as isize - pos.0 as isize,
+                                    dest_row as isize - *from_row as isize,
                                     0,
                                 );
                                 let dest = (dest_row, col);
@@ -417,7 +421,7 @@ impl App {
                                 }
                             }
                         }
-                        Register::Rows(rows) => {
+                        Register::Rows(from_row, rows) => {
                             // Multi-row line-wise (3dd/3yy): p pastes the whole
                             // block starting at the line below; P starts at the
                             // current line. Cursor column is ignored.
@@ -430,7 +434,7 @@ impl App {
                                     }
                                     let adjusted = crate::clipboard::adjust_formula(
                                         raw,
-                                        dest_row as isize - (pos.0 as isize + r_off as isize),
+                                        dest_row_start as isize - *from_row as isize,
                                         0,
                                     );
                                     let dest = (dest_row, col);
@@ -446,7 +450,7 @@ impl App {
                                 }
                             }
                         }
-                        Register::Block(block) => {
+                        Register::Block(from, block) => {
                             // Block (visual selection): p pastes at cursor position
                             for (r_off, row_data) in block.iter().enumerate() {
                                 for (c_off, raw) in row_data.iter().enumerate() {
@@ -455,8 +459,8 @@ impl App {
                                     }
                                     let adjusted = crate::clipboard::adjust_formula(
                                         raw,
-                                        r_off as isize,
-                                        c_off as isize,
+                                        pos.0 as isize - from.0 as isize,
+                                        pos.1 as isize - from.1 as isize,
                                     );
                                     let dest = (pos.0 + r_off, pos.1 + c_off);
                                     let old_raw = self

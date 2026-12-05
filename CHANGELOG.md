@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- pasting a formula moves its references by the distance from where it was copied: a total copied one row down now reads its own row
+
 ## [0.5.2](https://github.com/garritfra/cell/compare/v0.5.1...v0.5.2) - 2026-12-02
 
 ### Added
