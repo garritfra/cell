@@ -659,6 +659,37 @@ mod tests {
     }
 
     #[test]
+    fn pasted_formula_moves_by_distance_from_where_it_was_copied() {
+        // D2 = B2*C2; copy it one row down to D3.
+        let mut app = App::new();
+        app.process_action(Action::EditCell((1, 3), "=B2*C2".into()));
+        app.process_action(Action::YankRange {
+            start: (1, 3),
+            end: (1, 3),
+        });
+        app.process_action(Action::Paste((2, 3)));
+        assert_eq!(raw_at(&app, (2, 3)).as_deref(), Some("=B3*C3"));
+
+        // C2:D2 pasted at C3: the formula lands in D3, one row down.
+        app.process_action(Action::YankRange {
+            start: (1, 2),
+            end: (1, 3),
+        });
+        app.process_action(Action::Paste((3, 2)));
+        assert_eq!(raw_at(&app, (3, 3)).as_deref(), Some("=B4*C4"));
+
+        // yy on row 2, p on row 4: the row lands on row 5, three rows down.
+        app.process_action(Action::YankRow { start: 1, count: 1 });
+        app.process_action(Action::Paste((3, 0)));
+        assert_eq!(raw_at(&app, (4, 3)).as_deref(), Some("=B5*C5"));
+
+        // A single yanked cell pasted two columns right.
+        app.process_action(Action::YankCell((1, 3)));
+        app.process_action(Action::Paste((1, 5)));
+        assert_eq!(raw_at(&app, (1, 5)).as_deref(), Some("=D2*E2"));
+    }
+
+    #[test]
     fn clear_range_of_only_empty_cells_does_not_dirty() {
         let mut app = App::new();
         app.sheet.col_count = 2;
