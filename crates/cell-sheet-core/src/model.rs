@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 use std::fmt;
 
+use crate::formula::adjust::adjust_formula;
+
 pub type CellPos = (usize, usize);
 
 #[derive(Debug, Clone, PartialEq)]
@@ -153,7 +155,11 @@ impl Sheet {
         for (new_row, &old_row) in row_indices.iter().enumerate() {
             for c in 0..self.col_count {
                 if let Some(cell) = self.cells.get(&(old_row, c)) {
-                    new_cells.insert((new_row, c), cell.clone());
+                    let mut cell = cell.clone();
+                    // A moved formula keeps pointing at its own row, as when
+                    // the row is cut and pasted.
+                    cell.raw = adjust_formula(&cell.raw, new_row as isize - old_row as isize, 0);
+                    new_cells.insert((new_row, c), cell);
                 }
             }
         }
