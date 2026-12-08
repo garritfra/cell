@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## [0.5.3](https://github.com/garritfra/cell/compare/v0.5.2...v0.5.3) - 2026-12-08
+
+### Fixed
+
+- *(core)* keep formulas pointing at their own row when sorting ([#134](https://github.com/garritfra/cell/pull/134))
+- *(tui)* shift pasted formulas by the distance from where they were copied ([#135](https://github.com/garritfra/cell/pull/135))
+
 ### Fixed
 
 - pasting a formula moves its references by the distance from where it was copied: a total copied one row down now reads its own row
