@@ -326,6 +326,72 @@ mod tests {
     use super::*;
     use crate::action::Action;
 
+    // ── ClearCell / ChangeCell (normal-mode x / c) ─────────────────────────
+
+    #[test]
+    fn clear_and_change_cell_target_given_pos_with_undo_redo() {
+        for (action, expected_mode) in [
+            (Action::ClearCell((2, 3)), Mode::Normal),
+            (Action::ChangeCell((2, 3)), Mode::Insert),
+        ] {
+            let is_change = matches!(action, Action::ChangeCell(_));
+            let mut app = App::new();
+            app.process_action(Action::EditCell((0, 0), "keep".into()));
+            app.process_action(Action::EditCell((2, 3), "=1+1".into()));
+            app.insert_buffer = "stale".into();
+            app.dirty = false;
+            app.cursor = (0, 0);
+
+            app.process_action(action);
+
+            assert_eq!(raw_at(&app, (0, 0)).as_deref(), Some("keep"));
+            assert!(app.sheet.get_cell((2, 3)).is_none());
+            assert_eq!(app.mode, expected_mode);
+            assert!(app.dirty);
+            if is_change {
+                assert!(app.insert_buffer.is_empty());
+            }
+
+            app.process_action(Action::Undo);
+            assert_eq!(raw_at(&app, (2, 3)).as_deref(), Some("=1+1"));
+            assert_eq!(
+                app.sheet.get_cell((2, 3)).map(|c| c.value.to_string()),
+                Some("2".into())
+            );
+            app.process_action(Action::Redo);
+            assert!(app.sheet.get_cell((2, 3)).is_none());
+        }
+    }
+
+    #[test]
+    fn clear_and_change_empty_cell_do_not_dirty_or_push_undo() {
+        for action in [Action::ClearCell((2, 3)), Action::ChangeCell((2, 3))] {
+            let mut app = App::new();
+            app.process_action(Action::EditCell((0, 0), "prior".into()));
+            app.dirty = false;
+            app.process_action(action);
+
+            assert!(!app.dirty);
+            app.process_action(Action::Undo);
+            assert!(app.sheet.get_cell((0, 0)).is_none());
+        }
+    }
+
+    #[test]
+    fn change_cell_updates_dependents() {
+        use cell_sheet_core::model::CellValue;
+
+        let mut app = App::new();
+        app.process_action(Action::EditCell((0, 1), "99".into()));
+        app.process_action(Action::EditCell((0, 0), "=B1".into()));
+        app.process_action(Action::ChangeCell((0, 1)));
+
+        assert_eq!(
+            app.sheet.get_cell((0, 0)).map(|c| c.value.clone()),
+            Some(CellValue::Number(0.0))
+        );
+    }
+
     // ── ClearRange (visual-mode d) ──────────────────────────────────────────
 
     #[test]
