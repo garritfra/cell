@@ -1,5 +1,5 @@
 use crate::formula::ast::*;
-use crate::formula::functions;
+use crate::formula::functions::{BuiltIn, BUILTINS};
 use crate::formula::parser;
 use crate::model::{CellError, CellPos, CellValue, Sheet};
 
@@ -46,7 +46,7 @@ fn cell_value_to_number(v: &CellValue) -> Result<f64, CellError> {
     }
 }
 
-fn eval_expr(expr: &Expr, sheet: &Sheet) -> CellValue {
+pub(crate) fn eval_expr(expr: &Expr, sheet: &Sheet) -> CellValue {
     match expr {
         Expr::Number(n) => CellValue::Number(*n),
         Expr::Text(s) => CellValue::Text(s.clone()),
@@ -149,42 +149,33 @@ fn eval_expr(expr: &Expr, sheet: &Sheet) -> CellValue {
                 }
             }
         }
-        Expr::FnCall { name, args } => {
-            let upper = name.to_uppercase();
+        Expr::FnCall { name, args } => match BUILTINS.get(name) {
+            Some(BuiltIn::Eager(f)) => match eval_args_flat(args, sheet) {
+                Ok(values) => f(&values),
+                Err(e) => CellValue::Error(e),
+            },
+            Some(BuiltIn::Lazy(f)) => f(args, sheet),
+            None => CellValue::Error(CellError::Name),
+        },
+    }
+}
 
-            if upper == "IF" {
-                let evaled: Vec<CellValue> = args.iter().map(|a| eval_expr(a, sheet)).collect();
-                return functions::fn_if(&evaled);
+/// Evaluate function arguments, expanding each range into its cell values.
+fn eval_args_flat(args: &[Expr], sheet: &Sheet) -> Result<Vec<CellValue>, CellError> {
+    let mut values = Vec::new();
+    for arg in args {
+        match arg {
+            Expr::Range { start, end } => {
+                values.extend(
+                    expand_range(start, end)?
+                        .into_iter()
+                        .map(|pos| resolve_cell(sheet, pos)),
+                );
             }
-
-            let mut values = Vec::new();
-            for arg in args {
-                match arg {
-                    Expr::Range { start, end } => match expand_range(start, end) {
-                        Ok(positions) => {
-                            for pos in positions {
-                                values.push(resolve_cell(sheet, pos));
-                            }
-                        }
-                        Err(e) => return CellValue::Error(e),
-                    },
-                    other => {
-                        values.push(eval_expr(other, sheet));
-                    }
-                }
-            }
-
-            match upper.as_str() {
-                "SUM" => functions::fn_sum(&values),
-                "AVERAGE" => functions::fn_average(&values),
-                "COUNT" => functions::fn_count(&values),
-                "MIN" => functions::fn_min(&values),
-                "MAX" => functions::fn_max(&values),
-                "ROUND" => functions::fn_round(&values),
-                _ => CellValue::Error(CellError::Name),
-            }
+            other => values.push(eval_expr(other, sheet)),
         }
     }
+    Ok(values)
 }
 
 pub fn evaluate(formula: &str, sheet: &Sheet) -> CellValue {

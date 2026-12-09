@@ -1,4 +1,53 @@
-use crate::model::{CellError, CellValue};
+use crate::formula::ast::Expr;
+use crate::formula::eval::eval_expr;
+use crate::model::{CellError, CellValue, Sheet};
+
+/// Receives every argument already evaluated, with ranges flattened into
+/// their individual cell values.
+pub type EagerFn = fn(&[CellValue]) -> CellValue;
+
+/// Receives the unevaluated argument expressions, so it can decide which
+/// arguments to evaluate (e.g. short-circuiting `IF`).
+pub type LazyFn = fn(&[Expr], &Sheet) -> CellValue;
+
+#[derive(Debug, Clone, Copy)]
+pub enum BuiltIn {
+    Eager(EagerFn),
+    Lazy(LazyFn),
+}
+
+/// Name-indexed table of formula functions. To add a function, register it
+/// in [`BUILTINS`] and add a matching `HelpEntry` to `FORMULA_ENTRIES`.
+pub struct FunctionRegistry {
+    functions: &'static [(&'static str, BuiltIn)],
+}
+
+impl FunctionRegistry {
+    /// Look up a function by name (case-insensitive).
+    pub fn get(&self, name: &str) -> Option<BuiltIn> {
+        self.functions
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, f)| *f)
+    }
+
+    /// Registered function names, in their canonical upper-case spelling.
+    pub fn names(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.functions.iter().map(|(n, _)| *n)
+    }
+}
+
+pub static BUILTINS: FunctionRegistry = FunctionRegistry {
+    functions: &[
+        ("SUM", BuiltIn::Eager(fn_sum)),
+        ("AVERAGE", BuiltIn::Eager(fn_average)),
+        ("COUNT", BuiltIn::Eager(fn_count)),
+        ("MIN", BuiltIn::Eager(fn_min)),
+        ("MAX", BuiltIn::Eager(fn_max)),
+        ("ROUND", BuiltIn::Eager(fn_round)),
+        ("IF", BuiltIn::Lazy(fn_if)),
+    ],
+};
 
 fn collect_numbers(values: &[CellValue]) -> Result<Vec<f64>, CellError> {
     let mut nums = Vec::new();
@@ -75,23 +124,18 @@ pub fn fn_max(values: &[CellValue]) -> CellValue {
     }
 }
 
-pub fn fn_if(args: &[CellValue]) -> CellValue {
-    if args.len() != 3 {
+/// `IF(condition, then, else)` — only the selected branch is evaluated.
+pub fn fn_if(args: &[Expr], sheet: &Sheet) -> CellValue {
+    let [cond, then, otherwise] = args else {
         return CellValue::Error(CellError::Value);
-    }
-    match &args[0] {
-        CellValue::Bool(true) => args[1].clone(),
-        CellValue::Bool(false) => args[2].clone(),
-        CellValue::Number(n) => {
-            if *n != 0.0 {
-                args[1].clone()
-            } else {
-                args[2].clone()
-            }
-        }
-        CellValue::Error(e) => CellValue::Error(e.clone()),
-        _ => CellValue::Error(CellError::Value),
-    }
+    };
+    let take_then = match eval_expr(cond, sheet) {
+        CellValue::Bool(b) => b,
+        CellValue::Number(n) => n != 0.0,
+        CellValue::Error(e) => return CellValue::Error(e),
+        _ => return CellValue::Error(CellError::Value),
+    };
+    eval_expr(if take_then { then } else { otherwise }, sheet)
 }
 
 /// `ROUND(number, [digits])` — rounds half away from zero, like Excel.
@@ -110,6 +154,66 @@ pub fn fn_round(args: &[CellValue]) -> CellValue {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::formula::parser;
+    use crate::help::{entries::FORMULA_ENTRIES, HelpRegistry};
+
+    #[test]
+    fn registry_lookup_is_case_insensitive() {
+        assert!(matches!(BUILTINS.get("SUM"), Some(BuiltIn::Eager(_))));
+        assert!(matches!(BUILTINS.get("sum"), Some(BuiltIn::Eager(_))));
+        assert!(matches!(BUILTINS.get("If"), Some(BuiltIn::Lazy(_))));
+        assert!(BUILTINS.get("FOO").is_none());
+    }
+
+    #[test]
+    fn registry_names_are_unique_and_uppercase() {
+        let names: Vec<_> = BUILTINS.names().collect();
+        for (i, name) in names.iter().enumerate() {
+            assert_eq!(*name, name.to_uppercase(), "{name} is not upper-case");
+            assert!(!names[i + 1..].contains(name), "{name} registered twice");
+        }
+    }
+
+    #[test]
+    fn every_registered_function_has_help() {
+        let help = HelpRegistry::new();
+        for name in BUILTINS.names() {
+            assert!(help.find(name).is_some(), "missing HelpEntry for {name}");
+        }
+    }
+
+    #[test]
+    fn every_documented_function_is_registered() {
+        let function_tags = FORMULA_ENTRIES
+            .iter()
+            .flat_map(|e| e.tags.iter())
+            .filter(|t| t.chars().all(|c| c.is_ascii_uppercase()));
+        for tag in function_tags {
+            assert!(BUILTINS.get(tag).is_some(), "{tag} documented but missing");
+        }
+    }
+
+    fn call_if(formula: &str) -> CellValue {
+        let Ok(Expr::FnCall { args, .. }) = parser::parse(formula) else {
+            panic!("{formula} did not parse to a function call");
+        };
+        fn_if(&args, &Sheet::new())
+    }
+
+    #[test]
+    fn if_evaluates_only_the_selected_branch() {
+        assert_eq!(call_if("IF(TRUE, 1, 1/0)"), num(1.0));
+        assert_eq!(call_if("IF(0, 1/0, 2)"), num(2.0));
+        assert_eq!(
+            call_if("IF(1/0, 1, 2)"),
+            CellValue::Error(CellError::DivZero)
+        );
+        assert_eq!(
+            call_if("IF(\"x\", 1, 2)"),
+            CellValue::Error(CellError::Value)
+        );
+        assert_eq!(call_if("IF(TRUE, 1)"), CellValue::Error(CellError::Value));
+    }
 
     #[test]
     fn round_matches_excel_semantics() {

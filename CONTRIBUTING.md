@@ -153,11 +153,9 @@ automation uses merged PR metadata when generating changelog entries.
 
 ### Changelog
 
-Update [`CHANGELOG.md`](CHANGELOG.md) under the `## Unreleased` section for
-any user-visible change (new feature, bug fix, breaking change). Group
-entries under `Added`, `Changed`, `Fixed`, `Removed`, or `Notes`. Reference
-the PR with `(#NN)` once it's open. Pure refactors and internal cleanups
-don't need a changelog entry.
+Don't edit [`CHANGELOG.md`](CHANGELOG.md) by hand. The release workflow
+generates it from merged PR titles, so a clear Conventional Commit PR title
+is all a change needs.
 
 ## Submitting a pull request
 
