@@ -54,11 +54,13 @@ Cargo workspace with two crates:
 ### Formula engine pipeline (`cell-sheet-core`)
 
 `token.rs` (lexer) → `parser.rs` (recursive descent → `Expr` AST) →
-`eval.rs` (tree-walk evaluator) → `functions.rs` (built-in function
-dispatcher). The authoritative list of supported functions lives in
-`functions.rs`; the user-facing list lives in
-`help/entries.rs::FORMULA_ENTRIES`. These two must stay in sync — see the
-Help system section below.
+`eval.rs` (tree-walk evaluator) → `functions.rs` (built-in functions).
+The authoritative list of supported functions is the `BUILTINS`
+`FunctionRegistry` in `functions.rs`. Register each function as
+`BuiltIn::Eager` (gets evaluated args with ranges flattened) or
+`BuiltIn::Lazy` (gets raw `Expr` args, e.g. for short-circuiting `IF`).
+The user-facing list lives in `help/entries.rs::FORMULA_ENTRIES`. Tests
+enforce that the two stay in sync — see the Help system section below.
 
 ### Dependency graph (`deps.rs`)
 
