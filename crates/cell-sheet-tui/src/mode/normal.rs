@@ -1346,6 +1346,67 @@ mod tests {
         }
     }
 
+    // --- r{char} replace ---------------------------------------------------
+
+    #[test]
+    fn r_then_char_edits_cursor_cell() {
+        let mut app = App::new();
+        app.cursor = (2, 1);
+        let mut state = NormalState::new();
+        assert_eq!(
+            state.handle_key(key(KeyCode::Char('r')), &app),
+            Action::Noop
+        );
+        assert_eq!(state.pending_keys(), "r");
+        assert_eq!(
+            state.handle_key(key(KeyCode::Char('x')), &app),
+            Action::EditCell((2, 1), "x".into())
+        );
+        assert_eq!(state.pending_keys(), "");
+    }
+
+    #[test]
+    fn r_then_digit_replaces_instead_of_counting() {
+        let app = App::new();
+        let mut state = NormalState::new();
+        assert_eq!(
+            feed(&mut state, &app, "3r5"),
+            Action::EditCell((0, 0), "5".into())
+        );
+        assert!(state.pending_count().is_none());
+        assert_eq!(
+            state.handle_key(key(KeyCode::Char('j')), &app),
+            Action::MoveCursor(Direction::Down, 1)
+        );
+    }
+
+    #[test]
+    fn r_accepts_shifted_and_command_chars() {
+        let app = App::new();
+        let mut state = NormalState::new();
+        for c in ['A', 'r', ':', 'd', '0'] {
+            state.handle_key(key(KeyCode::Char('r')), &app);
+            assert_eq!(
+                state.handle_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::SHIFT), &app),
+                Action::EditCell((0, 0), c.to_string())
+            );
+        }
+    }
+
+    #[test]
+    fn r_then_esc_cancels_cleanly() {
+        let app = App::new();
+        let mut state = NormalState::new();
+        feed(&mut state, &app, "3r");
+        assert_eq!(state.handle_key(key(KeyCode::Esc), &app), Action::Noop);
+        assert_eq!(state.pending_keys(), "");
+        assert!(state.pending_count().is_none());
+        assert_eq!(
+            state.handle_key(key(KeyCode::Char('j')), &app),
+            Action::MoveCursor(Direction::Down, 1)
+        );
+    }
+
     #[test]
     fn registry_includes_keymap_entries() {
         let registry = HelpRegistry::with_keymap(help_entries());

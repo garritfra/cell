@@ -353,6 +353,7 @@ fn run_loop(
                                         | Action::EnterVisualCommand { .. }
                                         | Action::ChangeRange { .. }
                                         | Action::CaseOpRange { .. }
+                                        | Action::ReplaceRange { .. }
                                 );
                                 if exits {
                                     let anchor = vs.anchor;

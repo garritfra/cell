@@ -354,6 +354,20 @@ pub static NORMAL_KEYMAP: &[Binding] = &[
         },
     },
     Binding {
+        keys: &["r"],
+        run: Run::WithArg(|app, c| Action::EditCell(app.cursor, c.to_string())),
+        help: HelpEntry {
+            tags: &["r", "r{char}", "replace"],
+            category: HelpCategory::Normal,
+            summary: "Replace cell with one character (r{char})",
+            detail: "After r, the next keypress replaces the whole content of the\n\
+                     current cell without entering Insert mode. Cells are atomic,\n\
+                     so r5 on \"hello\" leaves just 5, stored as a number. Esc\n\
+                     cancels. Undoable with u, repeatable with '.'.\n\
+                     In Visual mode, r{char} fills every selected cell.",
+        },
+    },
+    Binding {
         keys: &["p"],
         run: Run::Now(|app, _| Action::Paste(app.cursor)),
         help: HelpEntry {
