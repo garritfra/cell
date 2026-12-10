@@ -18,12 +18,14 @@ impl App {
                     Direction::Left => (row, col.saturating_sub(count)),
                     Direction::Right => (row, col.saturating_add(count)),
                 };
-                self.viewport.ensure_visible(self.cursor);
+                self.viewport
+                    .ensure_visible(self.cursor, &self.sheet.col_widths);
             }
             Action::MoveCursorTo(pos) => {
                 self.record_jump();
                 self.cursor = pos;
-                self.viewport.ensure_visible(self.cursor);
+                self.viewport
+                    .ensure_visible(self.cursor, &self.sheet.col_widths);
             }
             Action::EditCell(pos, raw) => {
                 let old_raw = self
@@ -133,7 +135,8 @@ impl App {
             Action::GotoFirstRow => {
                 self.record_jump();
                 self.cursor = (0, self.cursor.1);
-                self.viewport.ensure_visible(self.cursor);
+                self.viewport
+                    .ensure_visible(self.cursor, &self.sheet.col_widths);
             }
             Action::GotoLastRow => {
                 self.record_jump();
@@ -143,17 +146,20 @@ impl App {
                     0
                 };
                 self.cursor = (last, self.cursor.1);
-                self.viewport.ensure_visible(self.cursor);
+                self.viewport
+                    .ensure_visible(self.cursor, &self.sheet.col_widths);
             }
             Action::GotoRow(target_1based) => {
                 self.record_jump();
                 let row = target_1based.saturating_sub(1);
                 self.cursor = (row, self.cursor.1);
-                self.viewport.ensure_visible(self.cursor);
+                self.viewport
+                    .ensure_visible(self.cursor, &self.sheet.col_widths);
             }
             Action::GotoFirstCol => {
                 self.cursor = (self.cursor.0, 0);
-                self.viewport.ensure_visible(self.cursor);
+                self.viewport
+                    .ensure_visible(self.cursor, &self.sheet.col_widths);
             }
             Action::GotoLastCol => {
                 let last = if self.sheet.col_count > 0 {
@@ -162,23 +168,28 @@ impl App {
                     0
                 };
                 self.cursor = (self.cursor.0, last);
-                self.viewport.ensure_visible(self.cursor);
+                self.viewport
+                    .ensure_visible(self.cursor, &self.sheet.col_widths);
             }
             Action::HalfPageDown => {
                 self.cursor.0 += self.viewport.visible_rows / 2;
-                self.viewport.ensure_visible(self.cursor);
+                self.viewport
+                    .ensure_visible(self.cursor, &self.sheet.col_widths);
             }
             Action::HalfPageUp => {
                 self.cursor.0 = self.cursor.0.saturating_sub(self.viewport.visible_rows / 2);
-                self.viewport.ensure_visible(self.cursor);
+                self.viewport
+                    .ensure_visible(self.cursor, &self.sheet.col_widths);
             }
             Action::PageDown => {
                 self.cursor.0 += self.viewport.visible_rows;
-                self.viewport.ensure_visible(self.cursor);
+                self.viewport
+                    .ensure_visible(self.cursor, &self.sheet.col_widths);
             }
             Action::PageUp => {
                 self.cursor.0 = self.cursor.0.saturating_sub(self.viewport.visible_rows);
-                self.viewport.ensure_visible(self.cursor);
+                self.viewport
+                    .ensure_visible(self.cursor, &self.sheet.col_widths);
             }
             Action::Undo => {
                 if let Some(entry) = self.undo_stack.undo() {
@@ -503,7 +514,8 @@ impl App {
                 }
                 if hops > 0 {
                     self.cursor = (row, last);
-                    self.viewport.ensure_visible(self.cursor);
+                    self.viewport
+                        .ensure_visible(self.cursor, &self.sheet.col_widths);
                 }
             }
             Action::PrevNonEmpty(count) => {
@@ -525,7 +537,8 @@ impl App {
                 }
                 if hops > 0 {
                     self.cursor = (row, last);
-                    self.viewport.ensure_visible(self.cursor);
+                    self.viewport
+                        .ensure_visible(self.cursor, &self.sheet.col_widths);
                 }
             }
             Action::ShowHelp(topic) => match topic {
@@ -555,7 +568,8 @@ impl App {
             }
             Action::CursorToViewportTop => {
                 self.cursor = (self.viewport.row_offset, self.cursor.1);
-                self.viewport.ensure_visible(self.cursor);
+                self.viewport
+                    .ensure_visible(self.cursor, &self.sheet.col_widths);
             }
             Action::CursorToViewportMiddle => {
                 let mid = self
@@ -565,13 +579,15 @@ impl App {
                 let last_row = self.viewport.row_offset + self.viewport.visible_rows;
                 let target = mid.min(last_row.saturating_sub(1));
                 self.cursor = (target, self.cursor.1);
-                self.viewport.ensure_visible(self.cursor);
+                self.viewport
+                    .ensure_visible(self.cursor, &self.sheet.col_widths);
             }
             Action::CursorToViewportBottom => {
                 let bottom =
                     (self.viewport.row_offset + self.viewport.visible_rows).saturating_sub(1);
                 self.cursor = (bottom, self.cursor.1);
-                self.viewport.ensure_visible(self.cursor);
+                self.viewport
+                    .ensure_visible(self.cursor, &self.sheet.col_widths);
             }
             Action::ScrollLineDown => {
                 self.viewport.row_offset = self.viewport.row_offset.saturating_add(1);
@@ -588,7 +604,8 @@ impl App {
                 Some(pos) => {
                     self.record_jump();
                     self.cursor = if line_wise { (pos.0, 0) } else { pos };
-                    self.viewport.ensure_visible(self.cursor);
+                    self.viewport
+                        .ensure_visible(self.cursor, &self.sheet.col_widths);
                 }
                 None => {
                     self.status.set(format!("E20: Mark not set: {}", name));
@@ -602,26 +619,30 @@ impl App {
                 if self.jump_idx > 0 {
                     self.jump_idx -= 1;
                     self.cursor = self.jump_list[self.jump_idx];
-                    self.viewport.ensure_visible(self.cursor);
+                    self.viewport
+                        .ensure_visible(self.cursor, &self.sheet.col_widths);
                 }
             }
             Action::JumpForward => {
                 if self.jump_idx + 1 < self.jump_list.len() {
                     self.jump_idx += 1;
                     self.cursor = self.jump_list[self.jump_idx];
-                    self.viewport.ensure_visible(self.cursor);
+                    self.viewport
+                        .ensure_visible(self.cursor, &self.sheet.col_widths);
                 }
             }
             Action::BlockJumpDown => {
                 if let Some(row) = self.block_jump_down() {
                     self.cursor = (row, self.cursor.1);
-                    self.viewport.ensure_visible(self.cursor);
+                    self.viewport
+                        .ensure_visible(self.cursor, &self.sheet.col_widths);
                 }
             }
             Action::BlockJumpUp => {
                 if let Some(row) = self.block_jump_up() {
                     self.cursor = (row, self.cursor.1);
-                    self.viewport.ensure_visible(self.cursor);
+                    self.viewport
+                        .ensure_visible(self.cursor, &self.sheet.col_widths);
                 }
             }
             Action::ReselectLastVisual => {
@@ -640,11 +661,13 @@ impl App {
             }
             Action::MouseClickCell(pos) => {
                 self.cursor = pos;
-                self.viewport.ensure_visible(self.cursor);
+                self.viewport
+                    .ensure_visible(self.cursor, &self.sheet.col_widths);
             }
             Action::MouseDragTo(pos) => {
                 self.cursor = pos;
-                self.viewport.ensure_visible(self.cursor);
+                self.viewport
+                    .ensure_visible(self.cursor, &self.sheet.col_widths);
             }
             Action::MouseSelectColumn(col) => {
                 // Cursor stays at the top of the clicked column so the
@@ -652,14 +675,16 @@ impl App {
                 // anchor at (last_row, _) makes the selection rectangle
                 // cover the full column.
                 self.cursor = (0, col);
-                self.viewport.ensure_visible(self.cursor);
+                self.viewport
+                    .ensure_visible(self.cursor, &self.sheet.col_widths);
             }
             Action::MouseSelectRow(row) => {
                 // Cursor stays at the leftmost cell of the clicked row;
                 // the visual anchor at (_, last_col) makes the selection
                 // rectangle cover the full row.
                 self.cursor = (row, 0);
-                self.viewport.ensure_visible(self.cursor);
+                self.viewport
+                    .ensure_visible(self.cursor, &self.sheet.col_widths);
             }
             Action::MouseScroll { dx, dy } => {
                 if dy > 0 {

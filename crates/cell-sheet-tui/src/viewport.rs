@@ -1,10 +1,19 @@
 use cell_sheet_core::model::CellPos;
 
+pub const ROW_NUM_WIDTH: u16 = 5;
+pub const DEFAULT_COL_WIDTH: u16 = 10;
+
+pub fn col_width(col_widths: &[u16], col: usize) -> u16 {
+    col_widths.get(col).copied().unwrap_or(DEFAULT_COL_WIDTH)
+}
+
 pub struct Viewport {
     pub row_offset: usize,
     pub col_offset: usize,
     pub visible_rows: usize,
-    pub visible_cols: usize,
+    /// Terminal columns available for cell data, i.e. the grid width minus
+    /// the row-number gutter and its separator.
+    pub visible_width: u16,
 }
 
 impl Viewport {
@@ -13,11 +22,16 @@ impl Viewport {
             row_offset: 0,
             col_offset: 0,
             visible_rows: 20,
-            visible_cols: 10,
+            visible_width: 80 - ROW_NUM_WIDTH - 1,
         }
     }
 
-    pub fn ensure_visible(&mut self, cursor: CellPos) {
+    /// Sets `visible_width` from the total width of the grid area.
+    pub fn set_grid_width(&mut self, grid_width: u16) {
+        self.visible_width = grid_width.saturating_sub(ROW_NUM_WIDTH + 1);
+    }
+
+    pub fn ensure_visible(&mut self, cursor: CellPos, col_widths: &[u16]) {
         let (row, col) = cursor;
         if row < self.row_offset {
             self.row_offset = row;
@@ -26,9 +40,41 @@ impl Viewport {
         }
         if col < self.col_offset {
             self.col_offset = col;
-        } else if col >= self.col_offset + self.visible_cols {
-            self.col_offset = col - self.visible_cols + 1;
+        } else if !self.col_fully_visible(col, col_widths) {
+            self.col_offset = self.leftmost_offset_showing(col, col_widths);
         }
+    }
+
+    /// Whether `col` (at or right of `col_offset`) fits completely in the
+    /// visible width. Each column is followed by a one-cell separator.
+    fn col_fully_visible(&self, col: usize, col_widths: &[u16]) -> bool {
+        let avail = self.visible_width as usize;
+        let mut used = 0usize;
+        for c in self.col_offset..col {
+            used += col_width(col_widths, c) as usize + 1;
+            if used >= avail {
+                return false;
+            }
+        }
+        used + col_width(col_widths, col) as usize <= avail
+    }
+
+    /// The smallest column offset for which `col` is still fully visible
+    /// as the rightmost column. Falls back to `col` itself when it is wider
+    /// than the visible area.
+    fn leftmost_offset_showing(&self, col: usize, col_widths: &[u16]) -> usize {
+        let avail = self.visible_width as usize;
+        let mut offset = col;
+        let mut used = col_width(col_widths, col) as usize;
+        while offset > 0 {
+            let next = used + col_width(col_widths, offset - 1) as usize + 1;
+            if next > avail {
+                break;
+            }
+            used = next;
+            offset -= 1;
+        }
+        offset
     }
 
     /// Scroll so `row` is at the top of the viewport (vim `zt`).
@@ -59,7 +105,7 @@ mod tests {
         let mut vp = Viewport::new();
         vp.visible_rows = 10;
         vp.row_offset = 5;
-        vp.ensure_visible((10, 0)); // row 10 is within [5, 14]
+        vp.ensure_visible((10, 0), &[]); // row 10 is within [5, 14]
         assert_eq!(vp.row_offset, 5);
     }
 
@@ -68,7 +114,7 @@ mod tests {
         let mut vp = Viewport::new();
         vp.visible_rows = 10;
         vp.row_offset = 0;
-        vp.ensure_visible((9, 0)); // row 9 is the last visible row (0-indexed)
+        vp.ensure_visible((9, 0), &[]); // row 9 is the last visible row (0-indexed)
         assert_eq!(vp.row_offset, 0);
     }
 
@@ -81,7 +127,7 @@ mod tests {
         let mut vp = Viewport::new();
         vp.visible_rows = 10;
         vp.row_offset = 0;
-        vp.ensure_visible((10, 0)); // row 10 is one past the last rendered row
+        vp.ensure_visible((10, 0), &[]); // row 10 is one past the last rendered row
         assert_eq!(vp.row_offset, 1);
     }
 
@@ -90,8 +136,51 @@ mod tests {
         let mut vp = Viewport::new();
         vp.visible_rows = 10;
         vp.row_offset = 5;
-        vp.ensure_visible((3, 0)); // row 3 is above offset 5
+        vp.ensure_visible((3, 0), &[]); // row 3 is above offset 5
         assert_eq!(vp.row_offset, 3);
+    }
+
+    #[test]
+    fn ensure_visible_scrolls_right_when_cursor_enters_partially_drawn_col() {
+        // 80-wide terminal: 74 data columns, default width 10 + separator
+        // => columns 0..=5 fit fully (66), column 6 is only partially drawn.
+        let mut vp = Viewport::new();
+        vp.set_grid_width(80);
+        vp.ensure_visible((0, 5), &[]);
+        assert_eq!(vp.col_offset, 0);
+        vp.ensure_visible((0, 6), &[]);
+        assert_eq!(vp.col_offset, 1);
+    }
+
+    #[test]
+    fn ensure_visible_respects_custom_col_widths() {
+        let mut vp = Viewport::new();
+        vp.set_grid_width(6 + 30);
+        let widths = [5, 5, 20, 5];
+        // 0..=2 use 6 + 6 + 20 = 32 > 30, so col 2 needs a scroll.
+        vp.ensure_visible((0, 1), &widths);
+        assert_eq!(vp.col_offset, 0);
+        vp.ensure_visible((0, 2), &widths);
+        assert_eq!(vp.col_offset, 1);
+        // 2..=3 use 21 + 5 = 26; adding col 1 would need 32.
+        vp.ensure_visible((0, 3), &widths);
+        assert_eq!(vp.col_offset, 2);
+    }
+
+    #[test]
+    fn ensure_visible_handles_col_wider_than_view() {
+        let mut vp = Viewport::new();
+        vp.set_grid_width(6 + 10);
+        vp.ensure_visible((0, 3), &[5, 5, 5, 40]);
+        assert_eq!(vp.col_offset, 3);
+    }
+
+    #[test]
+    fn ensure_visible_scrolls_left() {
+        let mut vp = Viewport::new();
+        vp.col_offset = 5;
+        vp.ensure_visible((0, 2), &[]);
+        assert_eq!(vp.col_offset, 2);
     }
 
     // ── top_on / center_on / bottom_on ──────────────────────────────────────
