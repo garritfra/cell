@@ -46,6 +46,24 @@ fn bench_formula_recalc_10k(c: &mut Criterion) {
             BatchSize::PerIteration,
         )
     });
+
+    c.bench_function("formula_recalc_10k_warm", |b| {
+        b.iter(|| recalculate(black_box(&mut sheet), black_box(&deps)))
+    });
+}
+
+fn bench_formula_setup_10k(c: &mut Criterion) {
+    c.bench_function("formula_setup_10k", |b| {
+        b.iter(|| {
+            let mut sheet = Sheet::new();
+            let mut deps = DepGraph::new();
+            for row in 0..10_000 {
+                let formula = format!("=A{}*B{}", row + 1, row + 1);
+                set_formula(&mut sheet, &mut deps, (row, 2), &formula);
+            }
+            black_box((sheet, deps))
+        })
+    });
 }
 
 fn bench_mark_dirty_chain(c: &mut Criterion) {
@@ -149,6 +167,7 @@ criterion_group!(
     benches,
     bench_csv_load_100k,
     bench_formula_recalc_10k,
+    bench_formula_setup_10k,
     bench_mark_dirty_chain,
     bench_recalculate_wide_dag,
     bench_range_sum_10k,

@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 use std::fmt;
+use std::sync::Arc;
 
 use crate::formula::adjust::adjust_formula;
+use crate::formula::cache::{FormulaCache, FormulaExpr};
 
 pub type CellPos = (usize, usize);
 
@@ -64,6 +66,7 @@ pub struct Cell {
 
 #[derive(Debug, Clone)]
 pub struct Sheet {
+    formula_cache: FormulaCache,
     pub cells: HashMap<CellPos, Cell>,
     pub col_widths: Vec<u16>,
     pub row_count: usize,
@@ -79,6 +82,7 @@ impl Default for Sheet {
 impl Sheet {
     pub fn new() -> Self {
         Sheet {
+            formula_cache: FormulaCache::default(),
             cells: HashMap::new(),
             col_widths: Vec::new(),
             row_count: 0,
@@ -91,6 +95,11 @@ impl Sheet {
     }
 
     pub fn set_cell(&mut self, pos: CellPos, raw: &str) {
+        if raw.starts_with('=') {
+            let _ = self.formula_cache.get(pos, raw);
+        } else {
+            self.formula_cache.remove(pos);
+        }
         let value = if raw.is_empty() {
             CellValue::Empty
         } else if raw.starts_with('=') {
@@ -117,7 +126,21 @@ impl Sheet {
     }
 
     pub fn clear_cell(&mut self, pos: CellPos) {
+        self.formula_cache.remove(pos);
         self.cells.remove(&pos);
+    }
+
+    pub(crate) fn formula_expr(&mut self, pos: CellPos) -> Result<Arc<FormulaExpr>, CellError> {
+        let cell = self.cells.get(&pos).ok_or(CellError::Ref)?;
+        self.formula_cache.get(pos, &cell.raw)
+    }
+
+    pub(crate) fn prune_formula_cache(&mut self) {
+        self.formula_cache.retain(|pos| {
+            self.cells
+                .get(&pos)
+                .is_some_and(|cell| cell.raw.starts_with('='))
+        });
     }
 
     pub fn sort_by_column(&mut self, col: usize, ascending: bool) {

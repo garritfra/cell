@@ -1,14 +1,15 @@
 use crate::formula::ast::Expr;
-use crate::formula::eval::eval_expr;
-use crate::model::{CellError, CellValue, Sheet};
+use crate::formula::eval::eval_expr_at;
+use crate::model::{CellError, CellPos, CellValue, Sheet};
 
 /// Receives every argument already evaluated, with ranges flattened into
 /// their individual cell values.
 pub type EagerFn = fn(&[CellValue]) -> CellValue;
 
 /// Receives the unevaluated argument expressions, so it can decide which
-/// arguments to evaluate (e.g. short-circuiting `IF`).
-pub type LazyFn = fn(&[Expr], &Sheet) -> CellValue;
+/// arguments to evaluate (e.g. short-circuiting `IF`). The final argument is
+/// the home position used to resolve relative references in cached expressions.
+pub type LazyFn = fn(&[Expr], &Sheet, CellPos) -> CellValue;
 
 #[derive(Debug, Clone, Copy)]
 pub enum BuiltIn {
@@ -45,7 +46,7 @@ pub static BUILTINS: FunctionRegistry = FunctionRegistry {
         ("MIN", BuiltIn::Eager(fn_min)),
         ("MAX", BuiltIn::Eager(fn_max)),
         ("ROUND", BuiltIn::Eager(fn_round)),
-        ("IF", BuiltIn::Lazy(fn_if)),
+        ("IF", BuiltIn::Lazy(fn_if_at)),
     ],
 };
 
@@ -126,16 +127,20 @@ pub fn fn_max(values: &[CellValue]) -> CellValue {
 
 /// `IF(condition, then, else)` — only the selected branch is evaluated.
 pub fn fn_if(args: &[Expr], sheet: &Sheet) -> CellValue {
+    fn_if_at(args, sheet, (0, 0))
+}
+
+fn fn_if_at(args: &[Expr], sheet: &Sheet, home: CellPos) -> CellValue {
     let [cond, then, otherwise] = args else {
         return CellValue::Error(CellError::Value);
     };
-    let take_then = match eval_expr(cond, sheet) {
+    let take_then = match eval_expr_at(cond, sheet, home) {
         CellValue::Bool(b) => b,
         CellValue::Number(n) => n != 0.0,
         CellValue::Error(e) => return CellValue::Error(e),
         _ => return CellValue::Error(CellError::Value),
     };
-    eval_expr(if take_then { then } else { otherwise }, sheet)
+    eval_expr_at(if take_then { then } else { otherwise }, sheet, home)
 }
 
 /// `ROUND(number, [digits])` — rounds half away from zero, like Excel.
