@@ -122,6 +122,7 @@ in-progress count and operator render in the status line as you type.
 | `guu` / `gUU`        | Lowercase / uppercase entire cell      |
 | `g~~`                | Toggle case of every character in cell |
 | `.`                  | Repeat last change                     |
+| `>` / `<`            | Widen / narrow current column (`[count]` accepted) |
 | `u`                  | Undo                                   |
 | `Ctrl-R`             | Redo                                   |
 
@@ -173,9 +174,20 @@ Extend the selection with `hjkl` (or `[count]j` etc.), then:
 | `:sort A asc`        | Sort by column A ascending                     |
 | `:sort B desc`       | Sort by column B descending                    |
 | `:set delimiter=\|`   | Change CSV/TSV delimiter for the next save     |
+| `:set width=20`      | Set the current column's width (1–200)         |
+| `:set width=auto`    | Fit the current column to its contents         |
 | `:help` / `:help <topic>` | Open the in-app help screen / jump to a topic |
 
 In the `:` prompt, `↑` / `↓` cycle through previously executed commands.
+
+### Column widths
+
+Each column has one width for all its rows. Change it with `:set width=N`,
+with `>` / `<` (for example `5>` widens by 5), or by dragging a header
+border when mouse support is on. `:set width=auto` fits the column to its
+widest displayed value. Widths stay between 1 and 200 characters.
+Width changes are undoable, and charts redraw to fit. Cell values and
+formulas do not change. `.cell` files save widths; CSV/TSV files do not.
 
 
 ## Mouse support
@@ -191,6 +203,9 @@ When enabled:
 - **Click + drag** inside the grid selects a Visual range.
 - **Click + drag** on a column header selects whole columns.
 - **Click + drag** on a row header selects whole rows.
+- **Drag the gap** between two column headers to resize the column on
+  its left. The column redraws while you drag, and one drag is one undo
+  step.
 - **Scroll wheel** scrolls the viewport (cursor stays put). Horizontal
   scroll works when the terminal emits `ScrollLeft` / `ScrollRight`
   (commonly bound to Shift + wheel).

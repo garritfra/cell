@@ -218,6 +218,31 @@ pub enum Action {
         pos: CellPos,
         delta: i64,
     },
+    /// Set the width of `col`, or of the cursor column when `col` is
+    /// `None` (`:set width=N`). Out-of-range widths are rejected.
+    SetColumnWidth {
+        col: Option<usize>,
+        width: u16,
+    },
+    /// Fit `col` (or the cursor column when `None`) to its widest displayed
+    /// value and its header label (`:set width=auto`).
+    AutoFitColumnWidth {
+        col: Option<usize>,
+    },
+    /// Widen (`delta > 0`) or narrow (`delta < 0`) `col`, clamped to the
+    /// width limits (`>` / `<`).
+    AdjustColumnWidth {
+        col: usize,
+        delta: i32,
+    },
+    /// Live width update while dragging a column-header border. The first
+    /// drag event of a gesture remembers the old width; `ResizeColumnEnd`
+    /// records the whole gesture as one undo step.
+    ResizeColumnDrag {
+        col: usize,
+        width: u16,
+    },
+    ResizeColumnEnd,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

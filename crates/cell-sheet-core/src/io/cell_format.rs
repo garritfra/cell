@@ -1,4 +1,4 @@
-use crate::model::{col_index_to_label, col_label_to_index, CellValue, Sheet};
+use crate::model::{col_index_to_label, col_label_to_index, CellValue, Sheet, DEFAULT_COL_WIDTH};
 use std::io::{BufRead, BufReader, Read, Write};
 
 fn escape_cell_string(s: &str) -> String {
@@ -169,7 +169,7 @@ pub fn read_cell_format<R: Read>(reader: R) -> Result<Sheet, Box<dyn std::error:
                 )
             })?;
             if idx >= sheet.col_widths.len() {
-                sheet.col_widths.resize(idx + 1, 10);
+                sheet.col_widths.resize(idx + 1, DEFAULT_COL_WIDTH);
             }
             sheet.col_widths[idx] = width;
         } else if let Some(rest) = line.strip_prefix("let ") {
@@ -239,6 +239,23 @@ mod tests {
         );
         assert_eq!(sheet2.get_cell((1, 0)).unwrap().raw, "=A1+1");
         assert_eq!(sheet2.col_widths, vec![12, 8]);
+    }
+
+    #[test]
+    fn widths_set_through_sheet_api_roundtrip() {
+        let mut sheet = Sheet::new();
+        sheet.set_cell((0, 0), "=1+1");
+        sheet.set_col_width(2, 33);
+        sheet.set_col_width(0, 4);
+
+        let mut buf = Vec::new();
+        write_cell_format(&sheet, &mut buf).unwrap();
+        let loaded = read_cell_format(buf.as_slice()).unwrap();
+
+        assert_eq!(loaded.col_width(0), 4);
+        assert_eq!(loaded.col_width(1), DEFAULT_COL_WIDTH);
+        assert_eq!(loaded.col_width(2), 33);
+        assert_eq!(loaded.get_cell((0, 0)).unwrap().raw, "=1+1");
     }
 
     #[test]

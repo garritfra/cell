@@ -53,6 +53,8 @@ pub struct App {
     /// once when the outermost batch is closed.
     batch_depth: u32,
     pub last_change: Option<Action>,
+    /// Mouse border drag in progress, as `(col, width before the drag)`.
+    column_resize: Option<(usize, u16)>,
 }
 
 const JUMP_LIST_CAP: usize = 100;
@@ -94,6 +96,7 @@ impl App {
             last_visual: None,
             batch_depth: 0,
             last_change: None,
+            column_resize: None,
         }
     }
 
@@ -146,6 +149,10 @@ impl App {
             Action::PasteBefore(_) => Action::PasteBefore(cursor),
             Action::CaseOpCell { op, .. } => Action::CaseOpCell { pos: cursor, op },
             Action::AdjustNumber { delta, .. } => Action::AdjustNumber { pos: cursor, delta },
+            Action::AdjustColumnWidth { delta, .. } => Action::AdjustColumnWidth {
+                col: cursor.1,
+                delta,
+            },
             _ => action,
         }
     }
@@ -243,6 +250,97 @@ impl App {
                 }
                 self.commit_batch();
             }
+            UndoEntry::ColumnWidth {
+                col,
+                old_width,
+                new_width,
+            } => {
+                let width = if redo { *new_width } else { *old_width };
+                self.sheet.set_col_width(*col, width);
+                self.report_column_width(*col);
+                self.viewport
+                    .ensure_visible(self.cursor, &self.sheet.col_widths);
+            }
+        }
+    }
+
+    fn report_column_width(&mut self, col: usize) {
+        self.status.set(format!(
+            "Column {} width {}",
+            cell_sheet_core::model::col_index_to_label(col),
+            self.sheet.col_width(col)
+        ));
+    }
+
+    /// Set `col` to `width` (clamped to the width limits). Records an undo
+    /// step and marks the sheet modified when the width actually changes.
+    fn resize_column(&mut self, col: usize, width: u16) {
+        let old_width = self.sheet.col_width(col);
+        let new_width = self.sheet.set_col_width(col, width);
+        if new_width != old_width {
+            self.undo_stack.push(UndoEntry::ColumnWidth {
+                col,
+                old_width,
+                new_width,
+            });
+            self.dirty = true;
+        }
+        self.report_column_width(col);
+        self.viewport
+            .ensure_visible(self.cursor, &self.sheet.col_widths);
+    }
+
+    /// The width that shows every value in `col` without truncation, at
+    /// least as wide as the column label. Charts have no natural width and
+    /// are ignored; a column without other values gets the default width.
+    pub fn auto_column_width(&self, col: usize) -> u16 {
+        use cell_sheet_core::model::{
+            col_index_to_label, CellValue, DEFAULT_COL_WIDTH, MAX_COL_WIDTH, MIN_COL_WIDTH,
+        };
+        let content = self
+            .sheet
+            .cells
+            .iter()
+            .filter(|((_, c), _)| *c == col)
+            .filter(|(_, cell)| !matches!(cell.value, CellValue::Visual(_) | CellValue::Empty))
+            .map(|(_, cell)| ratatui::text::Line::from(cell.value.to_string()).width())
+            .max();
+        let Some(content) = content else {
+            return DEFAULT_COL_WIDTH;
+        };
+        let label = col_index_to_label(col).len();
+        content
+            .max(label)
+            .clamp(MIN_COL_WIDTH as usize, MAX_COL_WIDTH as usize) as u16
+    }
+
+    fn drag_column_width(&mut self, col: usize, width: u16) {
+        if self.column_resize.is_some_and(|(c, _)| c != col) {
+            self.finish_column_resize();
+        }
+        if self.column_resize.is_none() {
+            self.column_resize = Some((col, self.sheet.col_width(col)));
+        }
+        let old_width = self.sheet.col_width(col);
+        if self.sheet.set_col_width(col, width) != old_width {
+            self.dirty = true;
+        }
+        self.report_column_width(col);
+    }
+
+    /// Close a mouse border drag: the whole gesture becomes one undo step.
+    fn finish_column_resize(&mut self) {
+        let Some((col, old_width)) = self.column_resize.take() else {
+            return;
+        };
+        let new_width = self.sheet.col_width(col);
+        if new_width != old_width {
+            self.undo_stack.push(UndoEntry::ColumnWidth {
+                col,
+                old_width,
+                new_width,
+            });
+            self.dirty = true;
         }
     }
 
@@ -2595,5 +2693,256 @@ mod tests {
             app.sheet.get_cell((1, 0)).map(|c| c.raw.as_str()),
             Some("11")
         );
+    }
+
+    // ── Column widths ───────────────────────────────────────────────────────
+
+    #[test]
+    fn set_width_command_resizes_cursor_column() {
+        use crate::mode::command::parse_command;
+        let mut app = App::new();
+        app.process_action(Action::EditCell((0, 1), "=1+2".into()));
+        app.dirty = false;
+        app.cursor = (4, 1);
+        app.process_action(parse_command("set width=20"));
+        assert_eq!(app.sheet.col_width(1), 20);
+        assert_eq!(app.sheet.col_width(0), 10);
+        assert!(app.dirty);
+        assert_eq!(app.status.as_deref(), Some("Column B width 20"));
+        // Values and formulas are untouched.
+        assert_eq!(raw_at(&app, (0, 1)).as_deref(), Some("=1+2"));
+        assert_eq!(app.sheet.get_cell((0, 1)).unwrap().value.to_string(), "3");
+    }
+
+    #[test]
+    fn invalid_width_command_keeps_width_and_reports_error() {
+        use crate::mode::command::parse_command;
+        let mut app = App::new();
+        app.process_action(parse_command("set width=12"));
+        app.dirty = false;
+        for cmd in ["set width=0", "set width=201", "set width=wide"] {
+            app.process_action(parse_command(cmd));
+            assert_eq!(app.sheet.col_width(0), 12, "{cmd}");
+            assert!(
+                app.status.as_deref().unwrap().contains("Invalid width"),
+                "{cmd}"
+            );
+        }
+        app.process_action(Action::SetColumnWidth {
+            col: Some(0),
+            width: 0,
+        });
+        assert_eq!(app.sheet.col_width(0), 12);
+        assert!(!app.dirty);
+    }
+
+    #[test]
+    fn auto_width_fits_widest_displayed_value() {
+        use crate::mode::command::parse_command;
+        let mut app = App::new();
+        app.process_action(Action::EditCell((0, 1), "short".into()));
+        app.process_action(Action::EditCell((1, 1), "a much longer label".into()));
+        app.process_action(Action::EditCell((2, 1), "=1/0".into()));
+        app.process_action(Action::EditCell((0, 2), "x".repeat(50)));
+        app.cursor = (0, 1);
+        app.process_action(parse_command("set width=auto"));
+        assert_eq!(app.sheet.col_width(1), 19);
+        assert!(app.dirty);
+        // Other columns are untouched.
+        assert_eq!(app.sheet.col_width(2), 10);
+    }
+
+    #[test]
+    fn auto_width_shrinks_and_uses_computed_values() {
+        let mut app = App::new();
+        app.sheet.set_col_width(0, 40);
+        app.process_action(Action::EditCell((0, 0), "=SUM(B1:B2)".into()));
+        app.process_action(Action::EditCell((0, 1), "1000".into()));
+        app.process_action(Action::EditCell((1, 1), "234".into()));
+        app.process_action(Action::AutoFitColumnWidth { col: Some(0) });
+        // Displays "1234", not the 11-character formula.
+        assert_eq!(app.sheet.col_width(0), 4);
+    }
+
+    #[test]
+    fn auto_width_counts_display_columns_and_label() {
+        let mut app = App::new();
+        app.process_action(Action::EditCell((0, 0), "éé".into()));
+        app.process_action(Action::EditCell((0, 1), "日本".into()));
+        app.process_action(Action::EditCell((0, 27), "x".into()));
+        app.process_action(Action::AutoFitColumnWidth { col: Some(0) });
+        app.process_action(Action::AutoFitColumnWidth { col: Some(1) });
+        app.process_action(Action::AutoFitColumnWidth { col: Some(27) });
+        assert_eq!(app.sheet.col_width(0), 2);
+        assert_eq!(app.sheet.col_width(1), 4);
+        // Column AB: the label is wider than the value.
+        assert_eq!(app.sheet.col_width(27), 2);
+    }
+
+    #[test]
+    fn auto_width_ignores_charts_and_defaults_for_empty_columns() {
+        use cell_sheet_core::model::MAX_COL_WIDTH;
+        let mut app = App::new();
+        app.sheet.set_col_width(0, 3);
+        app.sheet.set_col_width(1, 30);
+        app.process_action(Action::EditCell((0, 1), "=BAR(0.5)".into()));
+        app.process_action(Action::AutoFitColumnWidth { col: Some(0) });
+        app.process_action(Action::AutoFitColumnWidth { col: Some(1) });
+        assert_eq!(app.sheet.col_width(0), 10);
+        assert_eq!(app.sheet.col_width(1), 10);
+
+        app.process_action(Action::EditCell((0, 2), "y".repeat(500)));
+        app.process_action(Action::AutoFitColumnWidth { col: Some(2) });
+        assert_eq!(app.sheet.col_width(2), MAX_COL_WIDTH);
+    }
+
+    #[test]
+    fn auto_width_is_one_undo_step() {
+        let mut app = App::new();
+        app.process_action(Action::EditCell((0, 0), "a long value here".into()));
+        app.process_action(Action::AutoFitColumnWidth { col: None });
+        assert_eq!(app.sheet.col_width(0), 17);
+        app.process_action(Action::Undo);
+        assert_eq!(app.sheet.col_width(0), 10);
+        assert_eq!(raw_at(&app, (0, 0)).as_deref(), Some("a long value here"));
+        app.process_action(Action::Redo);
+        assert_eq!(app.sheet.col_width(0), 17);
+    }
+
+    #[test]
+    fn adjust_column_width_widens_and_narrows() {
+        let mut app = App::new();
+        app.process_action(Action::AdjustColumnWidth { col: 2, delta: 5 });
+        assert_eq!(app.sheet.col_width(2), 15);
+        app.process_action(Action::AdjustColumnWidth { col: 2, delta: -3 });
+        assert_eq!(app.sheet.col_width(2), 12);
+        assert!(app.dirty);
+    }
+
+    #[test]
+    fn adjust_column_width_clamps_to_limits() {
+        use cell_sheet_core::model::{MAX_COL_WIDTH, MIN_COL_WIDTH};
+        let mut app = App::new();
+        app.process_action(Action::AdjustColumnWidth {
+            col: 0,
+            delta: -1000,
+        });
+        assert_eq!(app.sheet.col_width(0), MIN_COL_WIDTH);
+        app.process_action(Action::AdjustColumnWidth {
+            col: 0,
+            delta: i32::MAX,
+        });
+        assert_eq!(app.sheet.col_width(0), MAX_COL_WIDTH);
+        // Already at the limit: no new undo step.
+        app.process_action(Action::AdjustColumnWidth { col: 0, delta: 1 });
+        app.process_action(Action::Undo);
+        assert_eq!(app.sheet.col_width(0), MIN_COL_WIDTH);
+    }
+
+    #[test]
+    fn column_width_changes_undo_and_redo() {
+        let mut app = App::new();
+        app.process_action(Action::SetColumnWidth {
+            col: None,
+            width: 30,
+        });
+        app.process_action(Action::AdjustColumnWidth { col: 0, delta: 2 });
+        app.process_action(Action::Undo);
+        assert_eq!(app.sheet.col_width(0), 30);
+        app.process_action(Action::Undo);
+        assert_eq!(app.sheet.col_width(0), 10);
+        app.process_action(Action::Redo);
+        assert_eq!(app.sheet.col_width(0), 30);
+        app.process_action(Action::Redo);
+        assert_eq!(app.sheet.col_width(0), 32);
+    }
+
+    #[test]
+    fn dot_repeats_width_change_on_cursor_column() {
+        let mut app = App::new();
+        app.process_action(Action::AdjustColumnWidth { col: 0, delta: 3 });
+        app.cursor = (0, 4);
+        app.process_action(Action::RepeatLastChange);
+        assert_eq!(app.sheet.col_width(4), 13);
+        assert_eq!(app.sheet.col_width(0), 13);
+    }
+
+    #[test]
+    fn widening_cursor_column_keeps_it_visible() {
+        let mut app = App::new();
+        app.viewport.set_grid_width(6 + 40);
+        app.cursor = (0, 2);
+        app.viewport
+            .ensure_visible(app.cursor, &app.sheet.col_widths);
+        assert_eq!(app.viewport.col_offset, 0);
+        app.process_action(Action::AdjustColumnWidth { col: 2, delta: 20 });
+        assert_eq!(app.viewport.col_offset, 2);
+        app.process_action(Action::Undo);
+        app.viewport.col_offset = 5;
+        app.cursor = (0, 6);
+        app.process_action(Action::SetColumnWidth {
+            col: None,
+            width: 50,
+        });
+        assert_eq!(app.viewport.col_offset, 6);
+    }
+
+    #[test]
+    fn resized_widths_persist_in_cell_format_but_not_csv() {
+        use crate::mode::command::parse_command;
+        let dir = tempfile::tempdir().unwrap();
+        let cell_path = dir.path().join("widths.cell");
+        let csv_path = dir.path().join("widths.csv");
+
+        let mut app = App::new();
+        app.process_action(Action::EditCell((0, 0), "1".into()));
+        app.process_action(Action::EditCell((0, 1), "2".into()));
+        app.process_action(parse_command(&format!("w {}", csv_path.display())));
+        let csv_before = std::fs::read_to_string(&csv_path).unwrap();
+
+        app.cursor = (0, 1);
+        app.process_action(parse_command("set width=27"));
+        app.process_action(Action::AdjustColumnWidth { col: 0, delta: -4 });
+        app.process_action(parse_command(&format!("w {}", csv_path.display())));
+        assert_eq!(std::fs::read_to_string(&csv_path).unwrap(), csv_before);
+
+        app.process_action(parse_command(&format!("w {}", cell_path.display())));
+        assert!(!app.dirty);
+        let file = std::fs::File::open(&cell_path).unwrap();
+        let loaded = cell_sheet_core::io::cell_format::read_cell_format(file).unwrap();
+        assert_eq!(loaded.col_width(0), 6);
+        assert_eq!(loaded.col_width(1), 27);
+    }
+
+    #[test]
+    fn width_change_redraws_inline_chart() {
+        use crate::render::grid::Grid;
+        use ratatui::{buffer::Buffer, layout::Rect, widgets::Widget};
+
+        fn bar_cells(app: &App) -> usize {
+            let area = Rect::new(0, 0, 60, 3);
+            let mut buf = Buffer::empty(area);
+            Grid {
+                sheet: &app.sheet,
+                viewport: &app.viewport,
+                cursor: (5, 5),
+                selection: None,
+                layout_out: &mut None,
+            }
+            .render(area, &mut buf);
+            (0..60).filter(|&x| buf[(x, 1)].symbol() == "█").count()
+        }
+
+        let mut app = App::new();
+        app.process_action(Action::EditCell((0, 0), "=BAR(1)".into()));
+        assert_eq!(bar_cells(&app), 10);
+        app.process_action(Action::AdjustColumnWidth { col: 0, delta: 6 });
+        assert_eq!(bar_cells(&app), 16);
+        app.process_action(Action::ResizeColumnDrag { col: 0, width: 4 });
+        assert_eq!(bar_cells(&app), 4);
+        app.process_action(Action::ResizeColumnEnd);
+        app.process_action(Action::Undo);
+        assert_eq!(bar_cells(&app), 16);
+        assert_eq!(raw_at(&app, (0, 0)).as_deref(), Some("=BAR(1)"));
     }
 }

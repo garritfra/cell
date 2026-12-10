@@ -2,11 +2,20 @@ use super::{apply_case_op, App};
 use crate::action::{Action, CaseOp, CommandKind, Direction, Mode};
 use crate::clipboard::Register;
 use crate::file_format::FileFormat;
+use crate::mode::command::invalid_width_message;
 use crate::undo::UndoEntry;
-use cell_sheet_core::model::CellPos;
+use cell_sheet_core::model::{CellPos, MAX_COL_WIDTH, MIN_COL_WIDTH};
 
 impl App {
     pub fn process_action(&mut self, action: Action) {
+        // Any other action ends a border drag whose mouse-up was lost, so
+        // the drag's undo step lands before the new action's.
+        if !matches!(
+            action,
+            Action::Noop | Action::ResizeColumnDrag { .. } | Action::ResizeColumnEnd
+        ) {
+            self.finish_column_resize();
+        }
         match action {
             Action::Noop => {}
             Action::MoveCursor(dir, count) => {
@@ -793,6 +802,26 @@ impl App {
                 // empty cell (not in sheet): no-op
                 self.last_change = Some(Action::AdjustNumber { pos, delta });
             }
+            Action::SetColumnWidth { col, width } => {
+                let col = col.unwrap_or(self.cursor.1);
+                if (MIN_COL_WIDTH..=MAX_COL_WIDTH).contains(&width) {
+                    self.resize_column(col, width);
+                } else {
+                    self.status.set(invalid_width_message());
+                }
+            }
+            Action::AutoFitColumnWidth { col } => {
+                let col = col.unwrap_or(self.cursor.1);
+                self.resize_column(col, self.auto_column_width(col));
+            }
+            Action::AdjustColumnWidth { col, delta } => {
+                let target = (self.sheet.col_width(col) as i64 + delta as i64)
+                    .clamp(MIN_COL_WIDTH as i64, MAX_COL_WIDTH as i64);
+                self.resize_column(col, target as u16);
+                self.last_change = Some(Action::AdjustColumnWidth { col, delta });
+            }
+            Action::ResizeColumnDrag { col, width } => self.drag_column_width(col, width),
+            Action::ResizeColumnEnd => self.finish_column_resize(),
             Action::Open(_) | Action::Resize => {}
         }
     }

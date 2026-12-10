@@ -519,6 +519,26 @@ pub static NORMAL_ENTRIES: &[HelpEntry] = &[
                  No-op if the cell contains a formula (shows an error message)\n\
                  or non-numeric text. Repeatable with '.'.",
     },
+    HelpEntry {
+        tags: &[">", "widen", "column-width", "resize"],
+        category: HelpCategory::Normal,
+        summary: "Widen current column ([count]>)",
+        detail: "Make the cursor's column 1 (or [count]) characters wider.\n\
+                 The width applies to the whole column and stops at 200.\n\
+                 Cell values and formulas do not change; charts redraw to fit.\n\
+                 Undoable with u, repeatable with '.'. Saved in .cell files.\n\
+                 See also: <, :set width, mouse-resize",
+    },
+    HelpEntry {
+        tags: &["<", "narrow"],
+        category: HelpCategory::Normal,
+        summary: "Narrow current column ([count]<)",
+        detail: "Make the cursor's column 1 (or [count]) characters narrower.\n\
+                 The width applies to the whole column and stops at 1.\n\
+                 Cell values and formulas do not change; charts redraw to fit.\n\
+                 Undoable with u, repeatable with '.'. Saved in .cell files.\n\
+                 See also: >, :set width, mouse-resize",
+    },
 ];
 
 pub static INSERT_ENTRIES: &[HelpEntry] = &[
@@ -691,6 +711,12 @@ pub static COMMAND_ENTRIES: &[HelpEntry] = &[
         detail: "Set the delimiter character used when reading or saving\nCSV/TSV files.\n\nUsage (ex-command):  :set delimiter=|\n                     :set delimiter=;\nUsage (CLI flag):    cell data.psv --delimiter '|'\n\nValid delimiters: any single printable ASCII character that\nis not a letter, digit, or double-quote (e.g. | ; , \\t).\n\nThe delimiter is auto-detected from file content on open\nwhen the --delimiter flag is not provided and the extension\nis not .tsv. Use --delimiter to override detection.\n\n:set delimiter only affects the next save — it does not\nre-parse the currently loaded file. To reload with a new\ndelimiter, close and reopen the file with --delimiter.",
     },
     HelpEntry {
+        tags: &[":set width", "width", ":set width=auto", "autofit"],
+        category: HelpCategory::Command,
+        summary: "Set the current column's width",
+        detail: "Set the width of the cursor's column.\nUsage: :set width=N\n       :set width=auto\n\nN must be a whole number from 1 to 200. An invalid value leaves\nthe width unchanged and shows an error.\n\nauto fits the column to its widest displayed value (formula\nresults, not formula text) and its column label. Charts adapt to\nany width, so auto ignores them. A column with no other values\ngets the default width of 10. The result can shrink the column.\n\nThe width applies to the whole column. Undo with u. Widths are\nsaved in .cell files; CSV/TSV files do not store widths.\n\nSee also: > and < to widen or narrow by steps, mouse-resize.",
+    },
+    HelpEntry {
         tags: &[":help"],
         category: HelpCategory::Command,
         summary: "Open help",
@@ -835,7 +861,25 @@ pub static MOUSE_ENTRIES: &[HelpEntry] = &[
                  Drag on a row header: selects whole rows.\n\
                  \n\
                  Dragging a cell selection past the visible edge auto-\n\
-                 scrolls the viewport one row/column per drag event.",
+                 scrolls the viewport one row/column per drag event.\n\
+                 \n\
+                 Drag the gap between two column headers to resize a\n\
+                 column instead (see mouse-resize).",
+    },
+    HelpEntry {
+        tags: &["mouse-resize", "resize-drag", "drag-border"],
+        category: HelpCategory::Mouse,
+        summary: "Drag a header border to resize a column",
+        detail: "Press on the gap right of a column's header label and drag\n\
+                 left or right. The column redraws as you drag. Releasing\n\
+                 the button ends the resize; one drag is one undo step.\n\
+                 \n\
+                 Widths stay between 1 and 200. Pressing on the header\n\
+                 label itself still selects the column. The viewport does\n\
+                 not scroll during a resize.\n\
+                 \n\
+                 Requires :set mouse on. Hold the bypass modifier (Shift on\n\
+                 most terminals) to use native text selection instead.",
     },
     HelpEntry {
         tags: &["mouse-scroll", "scroll-wheel", "wheel"],

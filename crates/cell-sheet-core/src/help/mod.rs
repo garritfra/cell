@@ -192,5 +192,16 @@ mod tests {
             registry.find("mouse-bypass").is_some(),
             "missing mouse-bypass"
         );
+        assert!(registry.find(">").is_some(), "missing >");
+        assert!(registry.find("<").is_some(), "missing <");
+        assert!(registry.find(":set width").is_some(), "missing :set width");
+        assert!(
+            registry.find(":set width=auto").is_some(),
+            "missing :set width=auto"
+        );
+        assert!(
+            registry.find("mouse-resize").is_some(),
+            "missing mouse-resize"
+        );
     }
 }
