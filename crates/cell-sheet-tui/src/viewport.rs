@@ -1,7 +1,6 @@
-use cell_sheet_core::model::CellPos;
+use cell_sheet_core::model::{CellPos, DEFAULT_COL_WIDTH};
 
 pub const ROW_NUM_WIDTH: u16 = 5;
-pub const DEFAULT_COL_WIDTH: u16 = 10;
 
 pub fn col_width(col_widths: &[u16], col: usize) -> u16 {
     col_widths.get(col).copied().unwrap_or(DEFAULT_COL_WIDTH)

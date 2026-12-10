@@ -1,8 +1,8 @@
-use crate::model::Sheet;
+use crate::model::{Sheet, DEFAULT_COL_WIDTH};
 use std::io::{Read, Write};
 
-const MAX_COL_WIDTH: u16 = 40;
-const DEFAULT_COL_WIDTH: u16 = 10;
+/// Upper bound for widths auto-sized from CSV content.
+const MAX_AUTO_COL_WIDTH: u16 = 40;
 
 /// Inspect the first line of `sample` (up to 4 KiB) and return the most
 /// frequent delimiter among `,`, `\t`, `|`, `;`. Ties are broken in that
@@ -59,7 +59,7 @@ pub fn read_csv<R: Read>(reader: R, delimiter: u8) -> Result<Sheet, Box<dyn std:
         .iter()
         .map(|&w| {
             let width = (w as u16).max(DEFAULT_COL_WIDTH);
-            width.min(MAX_COL_WIDTH)
+            width.min(MAX_AUTO_COL_WIDTH)
         })
         .collect();
 

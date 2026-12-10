@@ -7,6 +7,13 @@ use crate::formula::cache::{FormulaCache, FormulaExpr};
 
 pub type CellPos = (usize, usize);
 
+/// Width of a column that has no explicit width.
+pub const DEFAULT_COL_WIDTH: u16 = 10;
+/// Narrowest width a user can set for a column.
+pub const MIN_COL_WIDTH: u16 = 1;
+/// Widest width a user can set for a column.
+pub const MAX_COL_WIDTH: u16 = 200;
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum CellError {
     DivZero,
@@ -125,6 +132,28 @@ impl Sheet {
 
         self.row_count = self.row_count.max(pos.0 + 1);
         self.col_count = self.col_count.max(pos.1 + 1);
+    }
+
+    pub fn col_width(&self, col: usize) -> u16 {
+        self.col_widths
+            .get(col)
+            .copied()
+            .unwrap_or(DEFAULT_COL_WIDTH)
+    }
+
+    /// Set the width of `col`, clamped to `MIN_COL_WIDTH..=MAX_COL_WIDTH`.
+    /// Columns before `col` without an explicit width get the default.
+    /// Returns the width that was applied.
+    pub fn set_col_width(&mut self, col: usize, width: u16) -> u16 {
+        let width = width.clamp(MIN_COL_WIDTH, MAX_COL_WIDTH);
+        if col >= self.col_widths.len() {
+            if width == DEFAULT_COL_WIDTH {
+                return width;
+            }
+            self.col_widths.resize(col + 1, DEFAULT_COL_WIDTH);
+        }
+        self.col_widths[col] = width;
+        width
     }
 
     pub fn clear_cell(&mut self, pos: CellPos) {
@@ -313,6 +342,43 @@ mod tests {
         sheet.set_cell((0, 0), "hello");
         sheet.clear_cell((0, 0));
         assert!(sheet.get_cell((0, 0)).is_none());
+    }
+
+    #[test]
+    fn col_width_defaults_for_unset_columns() {
+        let mut sheet = Sheet::new();
+        assert_eq!(sheet.col_width(3), DEFAULT_COL_WIDTH);
+        sheet.col_widths = vec![4];
+        assert_eq!(sheet.col_width(0), 4);
+        assert_eq!(sheet.col_width(1), DEFAULT_COL_WIDTH);
+    }
+
+    #[test]
+    fn set_col_width_pads_earlier_columns_with_default() {
+        let mut sheet = Sheet::new();
+        assert_eq!(sheet.set_col_width(2, 25), 25);
+        assert_eq!(
+            sheet.col_widths,
+            vec![DEFAULT_COL_WIDTH, DEFAULT_COL_WIDTH, 25]
+        );
+        assert_eq!(sheet.set_col_width(0, 7), 7);
+        assert_eq!(sheet.col_widths, vec![7, DEFAULT_COL_WIDTH, 25]);
+    }
+
+    #[test]
+    fn set_col_width_to_default_beyond_stored_widths_is_a_noop() {
+        let mut sheet = Sheet::new();
+        sheet.set_col_width(5, DEFAULT_COL_WIDTH);
+        assert!(sheet.col_widths.is_empty());
+    }
+
+    #[test]
+    fn set_col_width_clamps_to_limits() {
+        let mut sheet = Sheet::new();
+        assert_eq!(sheet.set_col_width(0, 0), MIN_COL_WIDTH);
+        assert_eq!(sheet.col_width(0), MIN_COL_WIDTH);
+        assert_eq!(sheet.set_col_width(0, u16::MAX), MAX_COL_WIDTH);
+        assert_eq!(sheet.col_width(0), MAX_COL_WIDTH);
     }
 
     #[test]

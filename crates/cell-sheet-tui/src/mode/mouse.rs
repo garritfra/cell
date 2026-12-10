@@ -6,6 +6,9 @@ use cell_sheet_core::model::CellPos;
 pub enum MouseTarget {
     Cell(CellPos),
     ColHeader(usize),
+    /// The separator cell right of a column's header label. Dragging it
+    /// resizes that column.
+    ColBorder(usize),
     RowHeader(usize),
     Outside,
 }
@@ -51,6 +54,9 @@ pub fn hit_test(layout: &GridLayout, x: u16, y: u16) -> MouseTarget {
             if x >= cx && x < cx + cw {
                 return MouseTarget::ColHeader(col);
             }
+            if x == cx + cw {
+                return MouseTarget::ColBorder(col);
+            }
         }
         return MouseTarget::Outside;
     }
@@ -71,6 +77,7 @@ pub fn hit_test(layout: &GridLayout, x: u16, y: u16) -> MouseTarget {
 
 use crate::action::{Action, Mode};
 use crate::app::App;
+use cell_sheet_core::model::{MAX_COL_WIDTH, MIN_COL_WIDTH};
 use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use std::time::{Duration, Instant};
 
@@ -97,6 +104,13 @@ pub enum MouseDragState {
     DraggingRows {
         anchor_row: usize,
     },
+    /// Dragging the border right of `col`. The new width is `start_width`
+    /// plus the horizontal distance from `origin_x`.
+    ResizingColumn {
+        col: usize,
+        origin_x: u16,
+        start_width: u16,
+    },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -118,7 +132,7 @@ impl MouseState {
 pub fn handle_mouse_event(
     event: MouseEvent,
     state: &mut MouseState,
-    _app: &App,
+    app: &App,
     layout: Option<&GridLayout>,
 ) -> Action {
     if event.modifiers.contains(KeyModifiers::SHIFT) {
@@ -156,6 +170,15 @@ pub fn handle_mouse_event(
                 state.last_click = None;
                 Action::MouseSelectColumn(c)
             }
+            MouseTarget::ColBorder(col) => {
+                state.drag = MouseDragState::ResizingColumn {
+                    col,
+                    origin_x: event.column,
+                    start_width: app.sheet.col_width(col),
+                };
+                state.last_click = None;
+                Action::Noop
+            }
             MouseTarget::RowHeader(r) => {
                 state.drag = MouseDragState::DraggingRows { anchor_row: r };
                 state.last_click = None;
@@ -166,6 +189,21 @@ pub fn handle_mouse_event(
         MouseEventKind::Drag(MouseButton::Left) => {
             if state.drag == MouseDragState::Idle {
                 return Action::Noop;
+            }
+            // Border drags never scroll: moving the viewport would shift
+            // the border away from the pointer.
+            if let MouseDragState::ResizingColumn {
+                col,
+                origin_x,
+                start_width,
+            } = state.drag
+            {
+                let width = (start_width as i32 + event.column as i32 - origin_x as i32)
+                    .clamp(MIN_COL_WIDTH as i32, MAX_COL_WIDTH as i32);
+                return Action::ResizeColumnDrag {
+                    col,
+                    width: width as u16,
+                };
             }
             // Edge auto-scroll: a drag landing outside the grid in
             // the direction of motion advances the viewport one step.
@@ -208,7 +246,7 @@ pub fn handle_mouse_event(
                         return Action::MouseScroll { dx: 0, dy: 1 };
                     }
                 }
-                MouseDragState::Idle => {}
+                MouseDragState::Idle | MouseDragState::ResizingColumn { .. } => {}
             }
             match state.drag {
                 MouseDragState::DraggingCells { .. } => match target {
@@ -227,12 +265,17 @@ pub fn handle_mouse_event(
                     }
                     _ => Action::Noop,
                 },
-                MouseDragState::Idle => Action::Noop,
+                MouseDragState::Idle | MouseDragState::ResizingColumn { .. } => Action::Noop,
             }
         }
         MouseEventKind::Up(MouseButton::Left) => {
+            let was_resizing = matches!(state.drag, MouseDragState::ResizingColumn { .. });
             state.drag = MouseDragState::Idle;
-            Action::Noop
+            if was_resizing {
+                Action::ResizeColumnEnd
+            } else {
+                Action::Noop
+            }
         }
         MouseEventKind::ScrollDown => Action::MouseScroll {
             dx: 0,
@@ -943,6 +986,194 @@ mod tests {
         // bottom — otherwise the highlighted cell sits at the far end
         // of the selection instead of where the user clicked.
         assert_eq!(app.cursor, (0, 2));
+    }
+
+    #[test]
+    fn header_separator_is_column_border() {
+        let layout = fixture();
+        assert_eq!(hit_test(&layout, 16, 1), MouseTarget::ColBorder(0));
+        assert_eq!(hit_test(&layout, 29, 1), MouseTarget::ColBorder(1));
+        assert_eq!(hit_test(&layout, 38, 1), MouseTarget::ColBorder(2));
+        // The label cells next to the border still select the column.
+        assert_eq!(hit_test(&layout, 15, 1), MouseTarget::ColHeader(0));
+        assert_eq!(hit_test(&layout, 17, 1), MouseTarget::ColHeader(1));
+    }
+
+    #[test]
+    fn border_of_clipped_column_is_outside_the_grid() {
+        let mut layout = fixture();
+        // Column 2 is clipped at the right edge: its border would be x=38.
+        layout.width = 36;
+        assert_eq!(hit_test(&layout, 38, 1), MouseTarget::Outside);
+    }
+
+    #[test]
+    fn border_hit_test_follows_horizontal_scroll() {
+        // After scrolling, visible_cols starts at a later column index.
+        let mut layout = fixture();
+        layout.visible_cols = vec![(7, 6, 4), (8, 11, 20)];
+        assert_eq!(hit_test(&layout, 10, 1), MouseTarget::ColBorder(7));
+        assert_eq!(hit_test(&layout, 31, 1), MouseTarget::ColBorder(8));
+    }
+
+    fn press_border(state: &mut MouseState, app: &App, x: u16) -> Action {
+        handle_mouse_event(
+            synth(MouseEventKind::Down(MouseButton::Left), x, 1),
+            state,
+            app,
+            Some(&fixture()),
+        )
+    }
+
+    fn drag_to(state: &mut MouseState, app: &App, x: u16, y: u16) -> Action {
+        handle_mouse_event(
+            synth(MouseEventKind::Drag(MouseButton::Left), x, y),
+            state,
+            app,
+            Some(&fixture()),
+        )
+    }
+
+    #[test]
+    fn down_on_border_arms_resize_without_selecting() {
+        let app = App::new();
+        let mut state = MouseState::new();
+        assert_eq!(press_border(&mut state, &app, 16), Action::Noop);
+        assert_eq!(
+            state.drag,
+            MouseDragState::ResizingColumn {
+                col: 0,
+                origin_x: 16,
+                start_width: 10
+            }
+        );
+        assert!(state.last_click.is_none());
+    }
+
+    #[test]
+    fn border_drag_emits_width_from_pointer_distance() {
+        let app = App::new();
+        let mut state = MouseState::new();
+        press_border(&mut state, &app, 16);
+        assert_eq!(
+            drag_to(&mut state, &app, 20, 1),
+            Action::ResizeColumnDrag { col: 0, width: 14 }
+        );
+        // Vertical movement into the data area does not matter.
+        assert_eq!(
+            drag_to(&mut state, &app, 13, 6),
+            Action::ResizeColumnDrag { col: 0, width: 7 }
+        );
+    }
+
+    #[test]
+    fn border_drag_clamps_and_never_scrolls() {
+        let app = App::new();
+        let mut state = MouseState::new();
+        press_border(&mut state, &app, 16);
+        assert_eq!(
+            drag_to(&mut state, &app, 0, 1),
+            Action::ResizeColumnDrag {
+                col: 0,
+                width: MIN_COL_WIDTH
+            }
+        );
+        // Past the right edge and below the grid: still a resize.
+        assert_eq!(
+            drag_to(&mut state, &app, 45, 20),
+            Action::ResizeColumnDrag { col: 0, width: 39 }
+        );
+    }
+
+    #[test]
+    fn border_drag_uses_stored_column_width() {
+        let mut app = App::new();
+        app.sheet.set_col_width(1, 12);
+        let mut state = MouseState::new();
+        press_border(&mut state, &app, 29);
+        assert_eq!(
+            drag_to(&mut state, &app, 31, 1),
+            Action::ResizeColumnDrag { col: 1, width: 14 }
+        );
+    }
+
+    #[test]
+    fn mouse_up_after_border_drag_ends_resize() {
+        let app = App::new();
+        let mut state = MouseState::new();
+        press_border(&mut state, &app, 16);
+        drag_to(&mut state, &app, 20, 1);
+        let up = synth(MouseEventKind::Up(MouseButton::Left), 20, 1);
+        assert_eq!(
+            handle_mouse_event(up, &mut state, &app, Some(&fixture())),
+            Action::ResizeColumnEnd
+        );
+        assert_eq!(state.drag, MouseDragState::Idle);
+    }
+
+    #[test]
+    fn shift_on_border_is_terminal_passthrough() {
+        let app = App::new();
+        let mut state = MouseState::new();
+        let event = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 16,
+            row: 1,
+            modifiers: KeyModifiers::SHIFT,
+        };
+        assert_eq!(
+            handle_mouse_event(event, &mut state, &app, Some(&fixture())),
+            Action::Noop
+        );
+        assert_eq!(state.drag, MouseDragState::Idle);
+    }
+
+    #[test]
+    fn border_drag_gesture_is_one_undo_step() {
+        let mut app = App::new();
+        let mut state = MouseState::new();
+        press_border(&mut state, &app, 16);
+        for x in [17, 19, 22, 21] {
+            let action = drag_to(&mut state, &app, x, 1);
+            app.process_action(action);
+        }
+        assert_eq!(app.sheet.col_width(0), 15);
+        assert!(app.dirty);
+        let up = synth(MouseEventKind::Up(MouseButton::Left), 21, 1);
+        let action = handle_mouse_event(up, &mut state, &app, Some(&fixture()));
+        app.process_action(action);
+
+        app.process_action(Action::Undo);
+        assert_eq!(app.sheet.col_width(0), 10);
+        app.process_action(Action::Undo);
+        assert_eq!(app.sheet.col_width(0), 10);
+        app.process_action(Action::Redo);
+        assert_eq!(app.sheet.col_width(0), 15);
+    }
+
+    #[test]
+    fn lost_mouse_up_still_records_drag_before_next_action() {
+        let mut app = App::new();
+        app.process_action(Action::ResizeColumnDrag { col: 1, width: 4 });
+        app.process_action(Action::ResizeColumnDrag { col: 1, width: 6 });
+        // No ResizeColumnEnd: the next action closes the gesture first.
+        app.process_action(Action::EditCell((0, 0), "x".into()));
+        app.process_action(Action::Undo);
+        assert_eq!(app.sheet.col_width(1), 6);
+        app.process_action(Action::Undo);
+        assert_eq!(app.sheet.col_width(1), 10);
+    }
+
+    #[test]
+    fn border_drag_back_to_start_width_records_nothing() {
+        let mut app = App::new();
+        app.sheet.set_cell((0, 0), "a");
+        app.process_action(Action::ResizeColumnDrag { col: 0, width: 14 });
+        app.process_action(Action::ResizeColumnDrag { col: 0, width: 10 });
+        app.process_action(Action::ResizeColumnEnd);
+        app.process_action(Action::Undo);
+        assert_eq!(app.sheet.col_width(0), 10);
+        assert_eq!(app.sheet.get_cell((0, 0)).unwrap().raw, "a");
     }
 
     #[test]

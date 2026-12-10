@@ -1,4 +1,5 @@
 use crate::action::{Action, CommandKind, SearchDirection};
+use cell_sheet_core::model::{MAX_COL_WIDTH, MIN_COL_WIDTH};
 use crossterm::event::{KeyCode, KeyEvent};
 use std::path::PathBuf;
 
@@ -90,9 +91,26 @@ pub fn parse_command(input: &str) -> Action {
             "toggle" => Action::ToggleMouse,
             _ => Action::SetStatus("Usage: :set mouse on|off|toggle".into()),
         }
+    } else if let Some(value) = input.strip_prefix("set width=") {
+        let value = value.trim();
+        if value.eq_ignore_ascii_case("auto") {
+            return Action::AutoFitColumnWidth { col: None };
+        }
+        match value.parse::<u16>() {
+            Ok(width) if (MIN_COL_WIDTH..=MAX_COL_WIDTH).contains(&width) => {
+                Action::SetColumnWidth { col: None, width }
+            }
+            _ => Action::SetStatus(invalid_width_message()),
+        }
+    } else if input == "set width" {
+        Action::SetStatus("Usage: :set width=N|auto".into())
     } else {
         Action::Noop
     }
+}
+
+pub fn invalid_width_message() -> String {
+    format!("Invalid width: use auto or a whole number from {MIN_COL_WIDTH} to {MAX_COL_WIDTH}")
 }
 
 fn parse_sort_command(args: &str) -> Action {
@@ -335,6 +353,68 @@ mod tests {
     fn parse_set_mouse_extra_whitespace() {
         assert_eq!(parse_command("set mouse   on"), Action::SetMouse(true));
         assert_eq!(parse_command("set mouse  toggle"), Action::ToggleMouse);
+    }
+
+    #[test]
+    fn parse_set_width() {
+        assert_eq!(
+            parse_command("set width=20"),
+            Action::SetColumnWidth {
+                col: None,
+                width: 20
+            }
+        );
+        assert_eq!(
+            parse_command("set width= 7 "),
+            Action::SetColumnWidth {
+                col: None,
+                width: 7
+            }
+        );
+    }
+
+    #[test]
+    fn parse_set_width_auto() {
+        for input in ["set width=auto", "set width= AUTO ", "set width=Auto"] {
+            assert_eq!(
+                parse_command(input),
+                Action::AutoFitColumnWidth { col: None },
+                "{input:?}"
+            );
+        }
+        assert!(matches!(
+            parse_command("set width=autos"),
+            Action::SetStatus(_)
+        ));
+    }
+
+    #[test]
+    fn parse_set_width_accepts_limits() {
+        for width in [MIN_COL_WIDTH, MAX_COL_WIDTH] {
+            assert_eq!(
+                parse_command(&format!("set width={width}")),
+                Action::SetColumnWidth { col: None, width }
+            );
+        }
+    }
+
+    #[test]
+    fn parse_set_width_rejects_invalid_values() {
+        for input in [
+            "set width=",
+            "set width=0",
+            "set width=201",
+            "set width=-3",
+            "set width=abc",
+            "set width=1.5",
+            "set width=99999999",
+            "set width",
+        ] {
+            assert!(
+                matches!(parse_command(input), Action::SetStatus(_)),
+                "{input:?} should be rejected"
+            );
+        }
     }
 
     fn key(code: KeyCode) -> KeyEvent {

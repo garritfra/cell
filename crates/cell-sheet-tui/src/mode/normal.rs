@@ -522,6 +522,13 @@ impl NormalState {
                     op: CaseOp::ToggleFirst,
                 }
             }
+            KeyCode::Char(c @ ('>' | '<')) => {
+                let step = self.take_count().min(i32::MAX as usize) as i32;
+                Action::AdjustColumnWidth {
+                    col: app.cursor.1,
+                    delta: if c == '>' { step } else { -step },
+                }
+            }
             _ => {
                 // Unknown key: throw away any pending count so we don't
                 // silently apply it to the next valid command.
@@ -564,6 +571,43 @@ mod tests {
         assert_eq!(
             state.handle_key(key(KeyCode::Char('l')), &app),
             Action::MoveCursor(Direction::Right, 1)
+        );
+    }
+
+    #[test]
+    fn angle_brackets_adjust_cursor_column_width() {
+        let mut app = App::new();
+        app.cursor = (3, 2);
+        let mut state = NormalState::new();
+        assert_eq!(
+            state.handle_key(key(KeyCode::Char('>')), &app),
+            Action::AdjustColumnWidth { col: 2, delta: 1 }
+        );
+        assert_eq!(
+            state.handle_key(key(KeyCode::Char('<')), &app),
+            Action::AdjustColumnWidth { col: 2, delta: -1 }
+        );
+    }
+
+    #[test]
+    fn angle_brackets_accept_count_prefix() {
+        let app = App::new();
+        let mut state = NormalState::new();
+        state.handle_key(key(KeyCode::Char('5')), &app);
+        assert_eq!(
+            state.handle_key(key(KeyCode::Char('>')), &app),
+            Action::AdjustColumnWidth { col: 0, delta: 5 }
+        );
+        state.handle_key(key(KeyCode::Char('1')), &app);
+        state.handle_key(key(KeyCode::Char('2')), &app);
+        assert_eq!(
+            state.handle_key(key(KeyCode::Char('<')), &app),
+            Action::AdjustColumnWidth { col: 0, delta: -12 }
+        );
+        // The count is consumed.
+        assert_eq!(
+            state.handle_key(key(KeyCode::Char('>')), &app),
+            Action::AdjustColumnWidth { col: 0, delta: 1 }
         );
     }
 

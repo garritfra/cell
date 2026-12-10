@@ -13,6 +13,11 @@ pub enum UndoEntry {
     MultiCellEdit {
         changes: Vec<(CellPos, String, String)>,
     },
+    ColumnWidth {
+        col: usize,
+        old_width: u16,
+        new_width: u16,
+    },
 }
 
 pub struct UndoStack {
