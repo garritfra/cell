@@ -26,6 +26,8 @@ HTML reports are written to `target/criterion/` after each run.
 | `mark_dirty_chain` | BFS dirty propagation on a 1 000-cell linear dependency chain |
 | `recalculate_wide_dag` | Topological sort on 1 000 cells all referencing a single source cell |
 | `range_sum_10k` | `SUM(A1:A10000)` parse and evaluation |
+| `range_dependencies/register/{rows}` | Register `SUM(A1:A{rows})` in a new sheet and dependency graph |
+| `range_dependencies/mark_dirty_disjoint/{count}` | Propagate one edit with `count` disjoint rectangular ranges in the reverse index |
 
 ## Results
 
@@ -43,6 +45,7 @@ spec and the date so results are comparable across PRs.
 ## AST cache comparison
 
 Measurements on 2026-12-10 used an Apple M4 Pro with 24 GB RAM and macOS 27.2.1.
+These measurements predate the merge of first-class range dependencies from `main`.
 The table shows Criterion estimates and confidence intervals.
 
 | Implementation | `formula_recalc_10k` |
@@ -75,4 +78,45 @@ Several cached runs had large outliers. Repeat these measurements before you use
 
 ```sh
 cargo bench -p cell-sheet-core --bench core -- 'formula_recalc_10k|formula_setup_10k|recalculate_wide_dag' --sample-size 30 --warm-up-time 2 --measurement-time 5
+```
+
+## First-class range dependencies
+
+The graph stores each range as one dependency edge and one reverse-index node.
+The reverse index uses an AVL tree with two-dimensional bounds for each subtree.
+Insertions and removals take O(log n) time for n range edges.
+Point queries skip subtrees whose bounds do not contain the changed cell.
+Queries can still take O(n) time when many subtree bounds overlap the query position.
+
+Topological sorting queries the index at formula positions only.
+It does not enumerate the cells inside ranges.
+Overlapping ranges and direct references count each formula predecessor once.
+Formula evaluation still visits range cells and is unchanged.
+
+The dirty-propagation benchmark resets the affected formula before each edit.
+Thus, each iteration includes propagation rather than a return from an already-dirty formula.
+
+Local measurements on Apple M4 Pro / macOS 27.2.1, 2026-12-10:
+
+| Range rows | Expanded graph: registration | First-class range: registration |
+|---|---|---|
+| 1,000 | 97.8 µs | 638 ns |
+| 10,000 | 819 µs | 700 ns |
+| 100,000 | 10.8 ms | 648 ns |
+
+| Disjoint ranges | First-class range: dirty propagation |
+|---|---|
+| 1,000 | 106 ns |
+| 10,000 | 116 ns |
+| 100,000 | 126 ns |
+
+These are local point estimates, not CI thresholds.
+The expanded baseline used 10 samples and a one-second measurement period.
+The first-class range run used 30 samples and a two-second measurement period.
+Both runs used a one-second warm-up period.
+
+Run the range benchmarks:
+
+```sh
+cargo bench -p cell-sheet-core --bench core -- range_dependencies --sample-size 30 --measurement-time 2 --warm-up-time 1
 ```
