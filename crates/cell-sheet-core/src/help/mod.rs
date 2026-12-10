@@ -66,8 +66,11 @@ impl HelpRegistry {
         HelpRegistry { entries }
     }
 
-    /// Find an entry by tag (case-insensitive).
+    /// Find an exact tag first, then fall back to a case-insensitive match.
     pub fn find(&self, tag: &str) -> Option<&'static HelpEntry> {
+        if let Some(entry) = self.entries.iter().find(|entry| entry.tags.contains(&tag)) {
+            return Some(entry);
+        }
         let tag_lower = tag.to_lowercase();
         for entry in &self.entries {
             for t in entry.tags {
@@ -143,6 +146,20 @@ mod tests {
         let registry = HelpRegistry::from_entries(&[TEST_ENTRIES]);
         let entry = registry.find("H").unwrap();
         assert_eq!(entry.summary, "Move cursor left");
+    }
+
+    #[test]
+    fn exact_keybinding_case_takes_precedence() {
+        let registry = HelpRegistry::new();
+        assert_eq!(registry.find("y-visual").unwrap().summary, "Yank selection");
+        assert_eq!(
+            registry.find("Y-visual").unwrap().summary,
+            "Fill selection from anchor cell"
+        );
+        assert_eq!(
+            registry.find("fill").unwrap().summary,
+            "Fill selection from anchor cell"
+        );
     }
 
     #[test]

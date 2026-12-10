@@ -319,6 +319,20 @@ impl App {
                 }
                 self.register = Some(Register::Block(start, block));
             }
+            Action::FillRange { source, start, end } => {
+                let changes =
+                    cell_sheet_core::engine::SheetEngine::new(&mut self.sheet, &mut self.deps)
+                        .fill_range(source, start, end);
+                if !changes.is_empty() {
+                    let count = changes.len();
+                    self.undo_stack.push(UndoEntry::MultiCellEdit { changes });
+                    self.dirty = true;
+                    if self.batch_depth == 0 {
+                        self.recalculate();
+                    }
+                    self.status.set(format!("Filled {count} cells"));
+                }
+            }
             Action::ClearRange { start, end } => {
                 let max_col = end.1.min(self.sheet.col_count.saturating_sub(1));
                 let mut block = Vec::new();
@@ -824,5 +838,109 @@ impl App {
             Action::ResizeColumnEnd => self.finish_column_resize(),
             Action::Open(_) | Action::Resize => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod fill_tests {
+    use super::*;
+    use cell_sheet_core::model::CellValue;
+
+    #[test]
+    fn fill_is_one_undo_step_and_preserves_register() {
+        let mut app = App::new();
+        app.process_action(Action::EditCell((0, 0), "10".into()));
+        app.process_action(Action::EditCell((0, 1), "=A1+1".into()));
+        app.process_action(Action::EditCell((1, 1), "old".into()));
+        app.register = Some(Register::Cell((5, 5), "clipboard".into()));
+        app.dirty = false;
+
+        app.process_action(Action::FillRange {
+            source: (0, 1),
+            start: (0, 1),
+            end: (2, 1),
+        });
+
+        assert!(app.dirty);
+        assert_eq!(app.sheet.get_cell((1, 1)).unwrap().raw, "=A2+1");
+        assert_eq!(app.sheet.get_cell((2, 1)).unwrap().raw, "=A3+1");
+        assert_eq!(
+            app.sheet.get_cell((2, 1)).unwrap().value,
+            CellValue::Number(1.0)
+        );
+        assert!(matches!(
+            &app.register,
+            Some(Register::Cell((5, 5), raw)) if raw == "clipboard"
+        ));
+
+        app.process_action(Action::Undo);
+        assert_eq!(app.sheet.get_cell((1, 1)).unwrap().raw, "old");
+        assert!(app.sheet.get_cell((2, 1)).is_none());
+        assert_eq!(app.sheet.get_cell((0, 1)).unwrap().raw, "=A1+1");
+        app.process_action(Action::Redo);
+        assert_eq!(app.sheet.get_cell((1, 1)).unwrap().raw, "=A2+1");
+        assert_eq!(app.sheet.get_cell((2, 1)).unwrap().raw, "=A3+1");
+        app.process_action(Action::EditCell((2, 0), "20".into()));
+        assert_eq!(
+            app.sheet.get_cell((2, 1)).unwrap().value,
+            CellValue::Number(21.0)
+        );
+    }
+
+    #[test]
+    fn unchanged_fill_does_not_dirty_or_add_undo_step() {
+        let mut app = App::new();
+        app.process_action(Action::EditCell((0, 0), "42".into()));
+        app.dirty = false;
+        app.process_action(Action::FillRange {
+            source: (0, 0),
+            start: (0, 0),
+            end: (0, 0),
+        });
+        assert!(!app.dirty);
+        app.process_action(Action::Undo);
+        assert!(app.sheet.get_cell((0, 0)).is_none());
+    }
+
+    #[test]
+    fn empty_fill_can_be_undone_and_redone() {
+        let mut app = App::new();
+        app.process_action(Action::EditCell((0, 1), "=10+2".into()));
+        app.process_action(Action::FillRange {
+            source: (0, 0),
+            start: (0, 0),
+            end: (0, 1),
+        });
+        assert!(app.sheet.get_cell((0, 1)).is_none());
+        app.process_action(Action::Undo);
+        assert_eq!(
+            app.sheet.get_cell((0, 1)).unwrap().value,
+            CellValue::Number(12.0)
+        );
+        app.process_action(Action::Redo);
+        assert!(app.sheet.get_cell((0, 1)).is_none());
+    }
+
+    #[test]
+    fn fill_defers_recalculation_until_outer_batch_commits() {
+        let mut app = App::new();
+        app.process_action(Action::EditCell((0, 0), "10".into()));
+        app.process_action(Action::EditCell((0, 1), "=$A$1+1".into()));
+        app.process_action(Action::EditCell((0, 2), "=B2+1".into()));
+        app.begin_batch();
+        app.process_action(Action::FillRange {
+            source: (0, 1),
+            start: (0, 1),
+            end: (1, 1),
+        });
+        assert_eq!(
+            app.sheet.get_cell((0, 2)).unwrap().value,
+            CellValue::Number(1.0)
+        );
+        app.commit_batch();
+        assert_eq!(
+            app.sheet.get_cell((0, 2)).unwrap().value,
+            CellValue::Number(12.0)
+        );
     }
 }

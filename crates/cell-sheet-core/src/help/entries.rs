@@ -630,6 +630,19 @@ pub static VISUAL_ENTRIES: &[HelpEntry] = &[
         detail: "Copy all cells in the visual selection to the register.\nReturns to Normal mode.",
     },
     HelpEntry {
+        tags: &["Y-visual", "fill"],
+        category: HelpCategory::Visual,
+        summary: "Fill selection from anchor cell",
+        detail: "Copy the anchor cell across the rectangular selection.\n\
+                 Relative formula references shift in both directions.\n\
+                 Absolute ($) reference components stay fixed.\n\
+                 Numbers and text repeat unchanged. An empty anchor clears\n\
+                 the selection. Non-empty fills can extend the sheet.\n\
+                 Visual Line mode fills all used columns in the selected rows.\n\
+                 The anchor stays unchanged. The register stays unchanged.\n\
+                 The fill is one undo step and returns to Normal mode.",
+    },
+    HelpEntry {
         tags: &["Esc-visual"],
         category: HelpCategory::Visual,
         summary: "Cancel selection",

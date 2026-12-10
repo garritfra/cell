@@ -344,6 +344,7 @@ fn run_loop(
                                     Action::ChangeMode(Mode::Normal)
                                         | Action::ClearRange { .. }
                                         | Action::YankRange { .. }
+                                        | Action::FillRange { .. }
                                         | Action::ChangeRange { .. }
                                         | Action::CaseOpRange { .. }
                                 );
