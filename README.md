@@ -112,6 +112,7 @@ in-progress count and operator render in the status line as you type.
 | -------------------- | -------------------------------------- |
 | `i` / `a` / `Enter`  | Edit cell (Insert mode)                |
 | `x`                  | Clear cell                             |
+| `r<char>`            | Replace whole cell with `<char>`       |
 | `dd`                 | Delete row (`[count]dd` for N rows)    |
 | `d{motion}`          | Clear cells along motion (`dj`, `d3l`, `dh`, `dk`) |
 | `yy`                 | Yank row (`[count]yy` for N rows)      |
@@ -155,6 +156,7 @@ Extend the selection with `hjkl` (or `[count]j` etc.), then:
 | `y`      | Yank selection                                           |
 | `d`      | Delete selection                                         |
 | `c`      | Change selection (clear and enter Insert mode)           |
+| `r<char>` | Fill every selected cell with `<char>`                  |
 | `u` / `U` / `~` | Lowercase / uppercase / toggle case of selection (formula cells skipped) |
 | `Esc`    | Cancel selection                                         |
 

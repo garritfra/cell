@@ -346,6 +346,7 @@ fn run_loop(
                                         | Action::YankRange { .. }
                                         | Action::ChangeRange { .. }
                                         | Action::CaseOpRange { .. }
+                                        | Action::FillRange { .. }
                                 );
                                 if exits {
                                     let anchor = vs.anchor;

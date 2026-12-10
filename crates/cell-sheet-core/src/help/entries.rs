@@ -182,6 +182,16 @@ pub static NORMAL_ENTRIES: &[HelpEntry] = &[
         detail: "Clears the content of the cell under the cursor. Undoable with u.",
     },
     HelpEntry {
+        tags: &["r", "r{char}", "replace"],
+        category: HelpCategory::Normal,
+        summary: "Replace cell with one character (r{char})",
+        detail: "After r, the next keypress replaces the whole content of the\n\
+                 current cell without entering Insert mode. Cells are atomic,\n\
+                 so r5 on \"hello\" leaves just 5, stored as a number. Esc\n\
+                 cancels. Undoable with u, repeatable with '.'.\n\
+                 In Visual mode, r{char} fills every selected cell.",
+    },
+    HelpEntry {
         tags: &["p"],
         category: HelpCategory::Normal,
         summary: "Paste below",
@@ -628,6 +638,15 @@ pub static VISUAL_ENTRIES: &[HelpEntry] = &[
         category: HelpCategory::Visual,
         summary: "Yank selection",
         detail: "Copy all cells in the visual selection to the register.\nReturns to Normal mode.",
+    },
+    HelpEntry {
+        tags: &["r-visual"],
+        category: HelpCategory::Visual,
+        summary: "Fill selection with one character (r{char})",
+        detail: "After r, the next keypress is written into every selected cell,\n\
+                 replacing its content (r0 zeroes the selection). Numbers are\n\
+                 detected as with normal edits. Esc after r cancels the fill and\n\
+                 keeps the selection. One undo step; returns to Normal mode.",
     },
     HelpEntry {
         tags: &["Esc-visual"],

@@ -141,6 +141,23 @@ impl App {
                     end: (cursor.0 + dr, cursor.1 + dc),
                 }
             }
+            Action::FillRange { start, end, raw } => {
+                let dr = end.0.saturating_sub(start.0);
+                if end.1 == usize::MAX {
+                    Action::FillRange {
+                        start: (cursor.0, 0),
+                        end: (cursor.0 + dr, usize::MAX),
+                        raw,
+                    }
+                } else {
+                    let dc = end.1.saturating_sub(start.1);
+                    Action::FillRange {
+                        start: cursor,
+                        end: (cursor.0 + dr, cursor.1 + dc),
+                        raw,
+                    }
+                }
+            }
             Action::DeleteRow { count, .. } => Action::DeleteRow {
                 start: cursor.0,
                 count,
@@ -2556,6 +2573,131 @@ mod tests {
         app.process_action(Action::RepeatLastChange);
         assert!(app.sheet.get_cell((1, 0)).is_none());
         assert!(app.sheet.get_cell((1, 1)).is_none());
+    }
+
+    // ── r{char} replace / FillRange (#39) ───────────────────────────────────
+
+    #[test]
+    fn replace_text_cell_with_digit_yields_number() {
+        use cell_sheet_core::model::CellValue;
+
+        let mut app = App::new();
+        app.process_action(Action::EditCell((0, 0), "hello".into()));
+        let mut state = crate::mode::normal::NormalState::new();
+        for c in ['r', '5'] {
+            let action = state.handle_key(
+                crossterm::event::KeyEvent::new(
+                    crossterm::event::KeyCode::Char(c),
+                    crossterm::event::KeyModifiers::NONE,
+                ),
+                &app,
+            );
+            app.process_action(action);
+        }
+        assert_eq!(raw_at(&app, (0, 0)).as_deref(), Some("5"));
+        assert_eq!(
+            app.sheet.get_cell((0, 0)).map(|c| c.value.clone()),
+            Some(CellValue::Number(5.0))
+        );
+        app.process_action(Action::Undo);
+        assert_eq!(raw_at(&app, (0, 0)).as_deref(), Some("hello"));
+    }
+
+    #[test]
+    fn fill_range_writes_every_cell_with_single_undo() {
+        let mut app = App::new();
+        app.process_action(Action::EditCell((0, 0), "a".into()));
+        app.process_action(Action::EditCell((1, 1), "=1+1".into()));
+        app.dirty = false;
+        app.process_action(Action::FillRange {
+            start: (0, 0),
+            end: (1, 1),
+            raw: "0".into(),
+        });
+        for pos in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+            assert_eq!(raw_at(&app, pos).as_deref(), Some("0"), "{pos:?}");
+        }
+        assert!(app.dirty);
+
+        app.process_action(Action::Undo);
+        assert_eq!(raw_at(&app, (0, 0)).as_deref(), Some("a"));
+        assert!(app.sheet.get_cell((0, 1)).is_none());
+        assert!(app.sheet.get_cell((1, 0)).is_none());
+        assert_eq!(raw_at(&app, (1, 1)).as_deref(), Some("=1+1"));
+        assert_eq!(
+            app.sheet.get_cell((1, 1)).map(|c| c.value.to_string()),
+            Some("2".into())
+        );
+
+        app.process_action(Action::Redo);
+        for pos in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+            assert_eq!(raw_at(&app, pos).as_deref(), Some("0"), "{pos:?}");
+        }
+    }
+
+    #[test]
+    fn fill_range_recalculates_dependents() {
+        use cell_sheet_core::model::CellValue;
+
+        let mut app = App::new();
+        app.process_action(Action::EditCell((0, 0), "1".into()));
+        app.process_action(Action::EditCell((1, 0), "2".into()));
+        app.process_action(Action::EditCell((2, 0), "=SUM(A1:A2)".into()));
+        app.process_action(Action::FillRange {
+            start: (0, 0),
+            end: (1, 0),
+            raw: "7".into(),
+        });
+        assert_eq!(
+            app.sheet.get_cell((2, 0)).map(|c| c.value.clone()),
+            Some(CellValue::Number(14.0))
+        );
+    }
+
+    #[test]
+    fn fill_range_reaches_cells_beyond_existing_data() {
+        let mut app = App::new();
+        app.process_action(Action::FillRange {
+            start: (3, 2),
+            end: (4, 4),
+            raw: "z".into(),
+        });
+        for row in 3..=4 {
+            for col in 2..=4 {
+                assert_eq!(raw_at(&app, (row, col)).as_deref(), Some("z"));
+            }
+        }
+    }
+
+    #[test]
+    fn fill_range_line_wise_is_clamped_to_sheet_columns() {
+        let mut app = App::new();
+        app.process_action(Action::EditCell((0, 2), "x".into()));
+        let cols = app.sheet.col_count;
+        app.process_action(Action::FillRange {
+            start: (0, 0),
+            end: (0, usize::MAX),
+            raw: "1".into(),
+        });
+        for col in 0..cols {
+            assert_eq!(raw_at(&app, (0, col)).as_deref(), Some("1"));
+        }
+        assert_eq!(app.sheet.col_count, cols);
+    }
+
+    #[test]
+    fn dot_repeats_fill_range_with_same_shape() {
+        let mut app = App::new();
+        app.process_action(Action::FillRange {
+            start: (0, 0),
+            end: (0, 1),
+            raw: "9".into(),
+        });
+        app.cursor = (2, 0);
+        app.process_action(Action::RepeatLastChange);
+        assert_eq!(raw_at(&app, (2, 0)).as_deref(), Some("9"));
+        assert_eq!(raw_at(&app, (2, 1)).as_deref(), Some("9"));
+        assert!(app.sheet.get_cell((2, 2)).is_none());
     }
 
     // ── Ctrl+a / Ctrl+x increment/decrement (#34) ───────────────────────
