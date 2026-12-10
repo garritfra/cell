@@ -178,7 +178,7 @@ fn charts_recalculate_copy_with_relative_references_and_roundtrip() {
         assert_eq!(loaded.get_cell(*pos).unwrap().value, cell.value);
     }
     assert_eq!(loaded.col_widths, sheet.col_widths);
-    for delimiter in [b',', b'\t', b';'] {
+    for delimiter in *b",\t;" {
         let mut output = Vec::new();
         csv::write_csv(&sheet, &mut output, delimiter).unwrap();
         let flattened = csv::read_csv(output.as_slice(), delimiter).unwrap();
