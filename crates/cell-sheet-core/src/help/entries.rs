@@ -630,17 +630,12 @@ pub static VISUAL_ENTRIES: &[HelpEntry] = &[
         detail: "Copy all cells in the visual selection to the register.\nReturns to Normal mode.",
     },
     HelpEntry {
-        tags: &["Y-visual", "fill"],
+        tags: &[":-visual"],
         category: HelpCategory::Visual,
-        summary: "Fill selection from anchor cell",
-        detail: "Copy the anchor cell across the rectangular selection.\n\
-                 Relative formula references shift in both directions.\n\
-                 Absolute ($) reference components stay fixed.\n\
-                 Numbers and text repeat unchanged. An empty anchor clears\n\
-                 the selection. Non-empty fills can extend the sheet.\n\
-                 Visual Line mode fills all used columns in the selected rows.\n\
-                 The anchor stays unchanged. The register stays unchanged.\n\
-                 The fill is one undo step and returns to Normal mode.",
+        summary: "Enter a command for the selection",
+        detail: "Open the command prompt and keep the selection for :fill.\n\
+                 Type fill and press Enter to fill from the anchor cell.\n\
+                 Press Esc to cancel without changes.",
     },
     HelpEntry {
         tags: &["Esc-visual"],
@@ -675,6 +670,23 @@ pub static VISUAL_ENTRIES: &[HelpEntry] = &[
 ];
 
 pub static COMMAND_ENTRIES: &[HelpEntry] = &[
+    HelpEntry {
+        tags: &[":fill", "fill"],
+        category: HelpCategory::Command,
+        summary: "Fill a range with a value or formula",
+        detail: "Usage: :fill <range>\n\
+                 Example: :fill B2:D5\n\n\
+                 Copy the current cell across the target rectangle.\n\
+                 From Visual mode, :fill uses the selection and its anchor.\n\
+                 An explicit range overrides the selection, but keeps its anchor.\n\
+                 Visual Line mode fills all used columns in the selected rows.\n\n\
+                 Relative formula references shift in both directions.\n\
+                 Absolute ($) reference components stay fixed.\n\
+                 Numbers and text repeat unchanged. An empty source clears\n\
+                 the target range. Non-empty fills can extend the sheet.\n\
+                 The source stays unchanged. The register stays unchanged.\n\
+                 The fill is one undo step and returns to Normal mode.",
+    },
     HelpEntry {
         tags: &[":w", ":write"],
         category: HelpCategory::Command,

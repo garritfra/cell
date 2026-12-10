@@ -153,13 +153,14 @@ Extend the selection with `hjkl` (or `[count]j` etc.), then:
 | Key      | Action                                                   |
 | -------- | -------------------------------------------------------- |
 | `y`      | Yank selection                                           |
-| `Y`      | Fill selection from the anchor cell (adjust formula references) |
+| `:fill`  | Fill selection from the anchor cell (adjust formula references) |
 | `d`      | Delete selection                                         |
 | `c`      | Change selection (clear and enter Insert mode)           |
 | `u` / `U` / `~` | Lowercase / uppercase / toggle case of selection (formula cells skipped) |
 | `Esc`    | Cancel selection                                         |
 
-To fill a formula, start on its cell, press `v`, extend the selection, then press `Y`.
+To fill a formula, start on its cell and press `v`.
+Extend the selection, then type `:fill` and press `Enter`.
 For example, `=$A2+B$1` in B2 becomes `=$A3+C$1` in C3.
 The `$` components stay fixed. Numbers and text repeat unchanged.
 An empty anchor clears the selection. A non-empty fill can extend the sheet.
@@ -181,6 +182,8 @@ Visual Line mode (`V`) fills all used columns in the selected rows.
 | `:e file`            | Open file                                      |
 | `:sort A asc`        | Sort by column A ascending                     |
 | `:sort B desc`       | Sort by column B descending                    |
+| `:fill B2:D5`        | Fill a range from the current cell             |
+| `:fill`             | Fill the Visual selection from its anchor cell |
 | `:set delimiter=\|`   | Change CSV/TSV delimiter for the next save     |
 | `:set width=20`      | Set the current column's width (1–200)         |
 | `:set width=auto`    | Fit the current column to its contents         |

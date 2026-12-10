@@ -79,6 +79,13 @@ pub enum Action {
         start: CellPos,
         end: CellPos,
     },
+    /// Fill the explicit range, or the selection saved on command entry.
+    Fill(Option<(CellPos, CellPos)>),
+    EnterVisualCommand {
+        source: CellPos,
+        start: CellPos,
+        end: CellPos,
+    },
     Paste(CellPos),
     PasteBefore(CellPos),
     Undo,

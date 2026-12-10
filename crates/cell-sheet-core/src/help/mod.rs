@@ -66,11 +66,8 @@ impl HelpRegistry {
         HelpRegistry { entries }
     }
 
-    /// Find an exact tag first, then fall back to a case-insensitive match.
+    /// Find an entry by tag (case-insensitive).
     pub fn find(&self, tag: &str) -> Option<&'static HelpEntry> {
-        if let Some(entry) = self.entries.iter().find(|entry| entry.tags.contains(&tag)) {
-            return Some(entry);
-        }
         let tag_lower = tag.to_lowercase();
         for entry in &self.entries {
             for t in entry.tags {
@@ -149,17 +146,12 @@ mod tests {
     }
 
     #[test]
-    fn exact_keybinding_case_takes_precedence() {
+    fn fill_has_command_help() {
         let registry = HelpRegistry::new();
         assert_eq!(registry.find("y-visual").unwrap().summary, "Yank selection");
-        assert_eq!(
-            registry.find("Y-visual").unwrap().summary,
-            "Fill selection from anchor cell"
-        );
-        assert_eq!(
-            registry.find("fill").unwrap().summary,
-            "Fill selection from anchor cell"
-        );
+        let entry = registry.find(":fill").unwrap();
+        assert_eq!(entry.category, HelpCategory::Command);
+        assert!(std::ptr::eq(entry, registry.find("fill").unwrap()));
     }
 
     #[test]
