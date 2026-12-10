@@ -2,13 +2,26 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::formula::ast::*;
 use crate::formula::eval;
+use crate::formula::interval::RangeIndex;
 use crate::formula::parser;
 use crate::model::{CellError, CellPos, CellValue, Sheet};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DepKey {
+    Cell(CellPos),
+    Range {
+        top_left: CellPos,
+        bottom_right: CellPos,
+    },
+}
+
 #[derive(Debug, Clone)]
 pub struct DepGraph {
+    /// Reverse edges for individual cell references. Use `dependents_of` to
+    /// include range references as well.
     pub dependents: HashMap<CellPos, HashSet<CellPos>>,
-    pub dependencies: HashMap<CellPos, HashSet<CellPos>>,
+    pub dependencies: HashMap<CellPos, HashSet<DepKey>>,
+    range_dependents: RangeIndex,
 }
 
 impl Default for DepGraph {
@@ -22,22 +35,52 @@ impl DepGraph {
         DepGraph {
             dependents: HashMap::new(),
             dependencies: HashMap::new(),
+            range_dependents: RangeIndex::default(),
         }
     }
 
-    pub fn set_dependencies(&mut self, cell: CellPos, deps: Vec<CellPos>) {
-        if let Some(old_deps) = self.dependencies.remove(&cell) {
-            for dep in &old_deps {
-                if let Some(set) = self.dependents.get_mut(dep) {
-                    set.remove(&cell);
+    pub fn set_dependencies(&mut self, cell: CellPos, deps: Vec<DepKey>) {
+        self.remove(cell);
+        let dep_set: HashSet<DepKey> = deps
+            .into_iter()
+            .map(|dep| match dep {
+                DepKey::Range {
+                    top_left,
+                    bottom_right,
+                } => DepKey::Range {
+                    top_left: (
+                        top_left.0.min(bottom_right.0),
+                        top_left.1.min(bottom_right.1),
+                    ),
+                    bottom_right: (
+                        top_left.0.max(bottom_right.0),
+                        top_left.1.max(bottom_right.1),
+                    ),
+                },
+                dep => dep,
+            })
+            .collect();
+        for dep in &dep_set {
+            match *dep {
+                DepKey::Cell(pos) => {
+                    self.dependents.entry(pos).or_default().insert(cell);
+                }
+                DepKey::Range {
+                    top_left,
+                    bottom_right,
+                } => {
+                    self.range_dependents.insert(top_left, bottom_right, cell);
                 }
             }
         }
-        let dep_set: HashSet<CellPos> = deps.into_iter().collect();
-        for dep in &dep_set {
-            self.dependents.entry(*dep).or_default().insert(cell);
-        }
         self.dependencies.insert(cell, dep_set);
+    }
+
+    /// Direct and range references to the same cell count as one graph edge.
+    pub fn dependents_of(&self, cell: CellPos) -> HashSet<CellPos> {
+        let mut result = self.dependents.get(&cell).cloned().unwrap_or_default();
+        self.range_dependents.query(cell, &mut result);
+        result
     }
 
     /// Drop `cell` from the graph: removes its outgoing dependency edges and
@@ -46,15 +89,28 @@ impl DepGraph {
     pub fn remove(&mut self, cell: CellPos) {
         if let Some(old_deps) = self.dependencies.remove(&cell) {
             for dep in &old_deps {
-                if let Some(set) = self.dependents.get_mut(dep) {
-                    set.remove(&cell);
+                match *dep {
+                    DepKey::Cell(pos) => {
+                        if let Some(set) = self.dependents.get_mut(&pos) {
+                            set.remove(&cell);
+                            if set.is_empty() {
+                                self.dependents.remove(&pos);
+                            }
+                        }
+                    }
+                    DepKey::Range {
+                        top_left,
+                        bottom_right,
+                    } => {
+                        self.range_dependents.remove(top_left, bottom_right, cell);
+                    }
                 }
             }
         }
     }
 }
 
-pub fn extract_deps(formula: &str) -> Vec<CellPos> {
+pub fn extract_deps(formula: &str) -> Vec<DepKey> {
     let expr = match parser::parse(formula) {
         Ok(e) => e,
         Err(_) => return vec![],
@@ -64,21 +120,16 @@ pub fn extract_deps(formula: &str) -> Vec<CellPos> {
     deps
 }
 
-fn collect_refs(expr: &Expr, out: &mut Vec<CellPos>) {
+fn collect_refs(expr: &Expr, out: &mut Vec<DepKey>) {
     match expr {
         Expr::CellRef(r) => {
-            out.push((r.row, r.col));
+            out.push(DepKey::Cell((r.row, r.col)));
         }
         Expr::Range { start, end } => {
-            let r1 = start.row.min(end.row);
-            let r2 = start.row.max(end.row);
-            let c1 = start.col.min(end.col);
-            let c2 = start.col.max(end.col);
-            for r in r1..=r2 {
-                for c in c1..=c2 {
-                    out.push((r, c));
-                }
-            }
+            out.push(DepKey::Range {
+                top_left: (start.row.min(end.row), start.col.min(end.col)),
+                bottom_right: (start.row.max(end.row), start.col.max(end.col)),
+            });
         }
         Expr::BinaryOp { left, right, .. } => {
             collect_refs(left, out);
@@ -105,13 +156,11 @@ pub fn mark_dirty(sheet: &mut Sheet, deps: &DepGraph, pos: CellPos) {
     let mut queue = VecDeque::new();
     queue.push_back(pos);
     while let Some(cell) = queue.pop_front() {
-        if let Some(dependents) = deps.dependents.get(&cell) {
-            for &dep in dependents {
-                if let Some(c) = sheet.cells.get_mut(&dep) {
-                    if !c.dirty {
-                        c.dirty = true;
-                        queue.push_back(dep);
-                    }
+        for dep in deps.dependents_of(cell) {
+            if let Some(c) = sheet.cells.get_mut(&dep) {
+                if !c.dirty {
+                    c.dirty = true;
+                    queue.push_back(dep);
                 }
             }
         }
@@ -126,16 +175,15 @@ pub fn recalculate(sheet: &mut Sheet, deps: &DepGraph) {
         .map(|(pos, _)| *pos)
         .collect();
 
-    let formula_set: HashSet<CellPos> = formula_cells.iter().cloned().collect();
-
-    let mut in_degree: HashMap<CellPos, usize> = HashMap::new();
+    let mut in_degree: HashMap<CellPos, usize> =
+        formula_cells.iter().map(|&pos| (pos, 0)).collect();
+    // Query only occupied formula positions, never the cells inside a range.
     for &cell in &formula_cells {
-        let count = deps
-            .dependencies
-            .get(&cell)
-            .map(|d| d.iter().filter(|p| formula_set.contains(p)).count())
-            .unwrap_or(0);
-        in_degree.insert(cell, count);
+        for dep in deps.dependents_of(cell) {
+            if let Some(degree) = in_degree.get_mut(&dep) {
+                *degree += 1;
+            }
+        }
     }
 
     let mut queue: VecDeque<CellPos> = in_degree
@@ -148,13 +196,11 @@ pub fn recalculate(sheet: &mut Sheet, deps: &DepGraph) {
 
     while let Some(cell) = queue.pop_front() {
         order.push(cell);
-        if let Some(dependents) = deps.dependents.get(&cell) {
-            for &dep in dependents {
-                if let Some(deg) = in_degree.get_mut(&dep) {
-                    *deg -= 1;
-                    if *deg == 0 {
-                        queue.push_back(dep);
-                    }
+        for dep in deps.dependents_of(cell) {
+            if let Some(deg) = in_degree.get_mut(&dep) {
+                *deg -= 1;
+                if *deg == 0 {
+                    queue.push_back(dep);
                 }
             }
         }
@@ -192,19 +238,169 @@ mod tests {
     #[test]
     fn extract_deps_cell_ref() {
         let deps = extract_deps("A1+B1");
-        assert_eq!(deps, vec![(0, 0), (0, 1)]);
+        assert_eq!(deps, vec![DepKey::Cell((0, 0)), DepKey::Cell((0, 1))]);
     }
 
     #[test]
     fn extract_deps_range() {
         let deps = extract_deps("SUM(A1:A3)");
-        assert_eq!(deps, vec![(0, 0), (1, 0), (2, 0)]);
+        assert_eq!(
+            deps,
+            vec![DepKey::Range {
+                top_left: (0, 0),
+                bottom_right: (2, 0)
+            }]
+        );
     }
 
     #[test]
     fn extract_deps_no_refs() {
         let deps = extract_deps("1+2");
         assert!(deps.is_empty());
+    }
+
+    #[test]
+    fn extract_normalizes_ranges_and_preserves_nested_refs() {
+        assert_eq!(
+            extract_deps("IF(A1>0,-SUM($D$5:B2),C3)"),
+            vec![
+                DepKey::Cell((0, 0)),
+                DepKey::Range {
+                    top_left: (1, 1),
+                    bottom_right: (4, 3)
+                },
+                DepKey::Cell((2, 2)),
+            ]
+        );
+        assert!(extract_deps("SUM(").is_empty());
+    }
+
+    #[test]
+    fn huge_rectangular_range_is_one_edge() {
+        let mut deps = DepGraph::new();
+        let owner = (0, 26);
+        deps.set_dependencies(owner, extract_deps("SUM(A1:ZZZ1000000)"));
+        assert_eq!(deps.dependencies[&owner].len(), 1);
+        assert!(deps.dependents.is_empty());
+        assert_eq!(
+            deps.dependents_of((999_999, 18_277)),
+            HashSet::from([owner])
+        );
+        assert!(deps.dependents_of((1_000_000, 0)).is_empty());
+        assert!(deps.dependents_of((0, 18_278)).is_empty());
+    }
+
+    #[test]
+    fn range_queries_include_boundaries_and_deduplicate_overlaps() {
+        let mut deps = DepGraph::new();
+        let owner = (10, 10);
+        deps.set_dependencies(owner, extract_deps("SUM(B2:D4,C3:E5)+C3"));
+        for pos in [(1, 1), (1, 3), (3, 1), (3, 3), (2, 2), (4, 4)] {
+            assert_eq!(deps.dependents_of(pos), HashSet::from([owner]));
+        }
+        for pos in [(0, 1), (1, 0), (1, 4), (4, 1), (5, 4)] {
+            assert!(deps.dependents_of(pos).is_empty());
+        }
+    }
+
+    #[test]
+    fn replacing_and_removing_ranges_preserves_other_owners() {
+        let mut deps = DepGraph::new();
+        deps.set_dependencies((0, 5), extract_deps("SUM(A1:B3)+A1"));
+        deps.set_dependencies((0, 6), extract_deps("SUM(A1:B3)"));
+        deps.set_dependencies((0, 5), extract_deps("SUM(C1:D3)"));
+        assert_eq!(deps.dependents_of((0, 0)), HashSet::from([(0, 6)]));
+        assert_eq!(deps.dependents_of((2, 3)), HashSet::from([(0, 5)]));
+        deps.remove((0, 6));
+        deps.remove((0, 6));
+        assert!(deps.dependents_of((0, 0)).is_empty());
+        deps.remove((0, 5));
+        assert!(deps.dependents_of((2, 3)).is_empty());
+        assert!(deps.dependencies.is_empty());
+        assert!(deps.dependents.is_empty());
+    }
+
+    #[test]
+    fn range_dirty_propagation_includes_empty_cells_and_transitive_dependents() {
+        let mut sheet = Sheet::new();
+        let mut deps = DepGraph::new();
+        set_formula(&mut sheet, &mut deps, (0, 5), "=SUM(B2:D4)");
+        set_formula(&mut sheet, &mut deps, (0, 6), "=F1+1");
+        set_formula(&mut sheet, &mut deps, (0, 7), "=SUM(A6:B7)");
+        recalculate(&mut sheet, &deps);
+        mark_dirty(&mut sheet, &deps, (0, 1));
+        assert!(!sheet.cells[&(0, 5)].dirty);
+        mark_dirty(&mut sheet, &deps, (2, 2));
+        assert!(sheet.cells[&(0, 5)].dirty);
+        assert!(sheet.cells[&(0, 6)].dirty);
+        assert!(!sheet.cells[&(0, 7)].dirty);
+        sheet.set_cell((2, 2), "4");
+        recalculate(&mut sheet, &deps);
+        assert_eq!(sheet.cells[&(0, 6)].value, CellValue::Number(5.0));
+    }
+
+    #[test]
+    fn overlapping_ranges_and_direct_refs_have_consistent_topological_edges() {
+        let mut sheet = Sheet::new();
+        let mut deps = DepGraph::new();
+        sheet.set_cell((0, 0), "2");
+        set_formula(&mut sheet, &mut deps, (0, 1), "=A1*3");
+        set_formula(&mut sheet, &mut deps, (0, 2), "=SUM(A1:B2,B1:B3)+B1");
+        set_formula(&mut sheet, &mut deps, (0, 3), "=SUM(C1:C2)");
+        for value in 2..12 {
+            sheet.set_cell((0, 0), &value.to_string());
+            mark_dirty(&mut sheet, &deps, (0, 0));
+            recalculate(&mut sheet, &deps);
+            assert_eq!(
+                sheet.cells[&(0, 3)].value,
+                CellValue::Number((value * 10) as f64)
+            );
+        }
+    }
+
+    #[test]
+    fn range_cycles_and_their_dependents_are_circular() {
+        for formula in ["=SUM(A1:A2)", "=SUM(B1:B2)"] {
+            let mut sheet = Sheet::new();
+            let mut deps = DepGraph::new();
+            set_formula(&mut sheet, &mut deps, (0, 0), formula);
+            set_formula(&mut sheet, &mut deps, (0, 1), "=SUM(A1:A2)");
+            set_formula(&mut sheet, &mut deps, (0, 2), "=B1+1");
+            for _ in 0..2 {
+                mark_dirty(&mut sheet, &deps, (1, 0));
+                recalculate(&mut sheet, &deps);
+                for col in 0..3 {
+                    assert_eq!(
+                        sheet.cells[&(0, col)].value,
+                        CellValue::Error(CellError::Circ)
+                    );
+                    assert!(!sheet.cells[&(0, col)].dirty);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn range_edges_follow_engine_rewrites_and_clears() {
+        use crate::engine::SheetEngine;
+
+        let mut sheet = Sheet::new();
+        let mut deps = DepGraph::new();
+        {
+            let mut engine = SheetEngine::new(&mut sheet, &mut deps);
+            engine.set_cell_raw((0, 0), "3");
+            engine.set_cell_raw((0, 1), "=SUM(A1:A3)");
+            engine.set_cell_raw_and_recalculate((0, 2), "=SUM(B1:B3)");
+            engine.clear_cell((0, 0));
+            engine.recalculate();
+        }
+        assert_eq!(sheet.cells[&(0, 2)].value, CellValue::Number(0.0));
+        SheetEngine::new(&mut sheet, &mut deps).set_cell_raw_and_recalculate((0, 1), "7");
+        assert!(deps.dependents_of((0, 0)).is_empty());
+        assert_eq!(deps.dependents_of((0, 1)), HashSet::from([(0, 2)]));
+        assert_eq!(sheet.cells[&(0, 2)].value, CellValue::Number(7.0));
+        SheetEngine::new(&mut sheet, &mut deps).clear_cell((0, 2));
+        assert!(deps.dependents_of((0, 1)).is_empty());
     }
 
     #[test]
