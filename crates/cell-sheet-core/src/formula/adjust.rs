@@ -95,4 +95,16 @@ mod tests {
     fn adjust_formula_col_shift() {
         assert_eq!(adjust_formula("=A1", 0, 2), "=C1");
     }
+
+    #[test]
+    fn adjust_formula_row_clamps_to_first_row() {
+        assert_eq!(adjust_formula("=A1+A2+A3+A4", -2, 0), "=A1+A1+A1+A2");
+        assert_eq!(adjust_formula("=$A2+A$2+$A$2", -2, 0), "=$A1+A$2+$A$2");
+    }
+
+    #[test]
+    fn adjust_formula_col_clamps_to_zero() {
+        assert_eq!(adjust_formula("=A1+B1+C1+D1", 0, -2), "=A1+A1+A1+B1");
+        assert_eq!(adjust_formula("=$B1+B$1+$B$1", 0, -2), "=$B1+A$1+$B$1");
+    }
 }

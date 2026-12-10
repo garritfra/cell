@@ -1,6 +1,6 @@
 use crate::formula::ast::Expr;
-use crate::formula::eval::eval_expr;
-use crate::model::{CellError, CellValue, Sheet};
+use crate::formula::eval::eval_expr_at;
+use crate::model::{CellError, CellPos, CellValue, Sheet};
 use crate::visual::{SparklineKind, Visualization};
 
 /// Receives every argument already evaluated, with ranges flattened into
@@ -8,8 +8,9 @@ use crate::visual::{SparklineKind, Visualization};
 pub type EagerFn = fn(&[CellValue]) -> CellValue;
 
 /// Receives the unevaluated argument expressions, so it can decide which
-/// arguments to evaluate (e.g. short-circuiting `IF`).
-pub type LazyFn = fn(&[Expr], &Sheet) -> CellValue;
+/// arguments to evaluate (e.g. short-circuiting `IF`). The final argument is
+/// the home position used to resolve relative references in cached expressions.
+pub type LazyFn = fn(&[Expr], &Sheet, CellPos) -> CellValue;
 
 #[derive(Debug, Clone, Copy)]
 pub enum BuiltIn {
@@ -46,7 +47,7 @@ pub static BUILTINS: FunctionRegistry = FunctionRegistry {
         ("MIN", BuiltIn::Eager(fn_min)),
         ("MAX", BuiltIn::Eager(fn_max)),
         ("ROUND", BuiltIn::Eager(fn_round)),
-        ("IF", BuiltIn::Lazy(fn_if)),
+        ("IF", BuiltIn::Lazy(fn_if_at)),
         ("BAR", BuiltIn::Eager(fn_bar)),
         ("SPARKLINE", BuiltIn::Lazy(fn_sparkline)),
     ],
@@ -130,16 +131,20 @@ pub fn fn_max(values: &[CellValue]) -> CellValue {
 
 /// `IF(condition, then, else)` — only the selected branch is evaluated.
 pub fn fn_if(args: &[Expr], sheet: &Sheet) -> CellValue {
+    fn_if_at(args, sheet, (0, 0))
+}
+
+fn fn_if_at(args: &[Expr], sheet: &Sheet, home: CellPos) -> CellValue {
     let [cond, then, otherwise] = args else {
         return CellValue::Error(CellError::Value);
     };
-    let take_then = match eval_expr(cond, sheet) {
+    let take_then = match eval_expr_at(cond, sheet, home) {
         CellValue::Bool(b) => b,
         CellValue::Number(n) => n != 0.0,
         CellValue::Error(e) => return CellValue::Error(e),
         _ => return CellValue::Error(CellError::Value),
     };
-    eval_expr(if take_then { then } else { otherwise }, sheet)
+    eval_expr_at(if take_then { then } else { otherwise }, sheet, home)
 }
 
 /// `ROUND(number, [digits])` — rounds half away from zero, like Excel.
@@ -172,14 +177,14 @@ pub fn fn_bar(args: &[CellValue]) -> CellValue {
 }
 
 /// `SPARKLINE(data, [kind], [min, max])` — keep options out of range flattening.
-pub fn fn_sparkline(args: &[Expr], sheet: &Sheet) -> CellValue {
+pub fn fn_sparkline(args: &[Expr], sheet: &Sheet, home: CellPos) -> CellValue {
     use crate::formula::eval::eval_args_flat;
 
     if !matches!(args.len(), 1 | 2 | 4) {
         return CellValue::Error(CellError::Value);
     }
     let kind = if args.len() >= 2 {
-        match eval_expr(&args[1], sheet) {
+        match eval_expr_at(&args[1], sheet, home) {
             CellValue::Text(name) => match SparklineKind::parse(&name) {
                 Some(kind) => kind,
                 None => return CellValue::Error(CellError::Value),
@@ -191,8 +196,8 @@ pub fn fn_sparkline(args: &[Expr], sheet: &Sheet) -> CellValue {
         SparklineKind::Column
     };
     let bounds = if args.len() == 4 {
-        let min = eval_expr(&args[2], sheet);
-        let max = eval_expr(&args[3], sheet);
+        let min = eval_expr_at(&args[2], sheet, home);
+        let max = eval_expr_at(&args[3], sheet, home);
         match (min, max) {
             (CellValue::Number(min), CellValue::Number(max))
                 if min.is_finite()
@@ -208,7 +213,7 @@ pub fn fn_sparkline(args: &[Expr], sheet: &Sheet) -> CellValue {
     } else {
         None
     };
-    let values = match eval_args_flat(&args[..1], sheet).and_then(|v| collect_numbers(&v)) {
+    let values = match eval_args_flat(&args[..1], sheet, home).and_then(|v| collect_numbers(&v)) {
         Ok(values) if !values.is_empty() && values.iter().all(|n| n.is_finite()) => values,
         Ok(_) => return CellValue::Error(CellError::Value),
         Err(e) => return CellValue::Error(e),
@@ -306,6 +311,43 @@ mod tests {
 
     fn num(n: f64) -> CellValue {
         CellValue::Number(n)
+    }
+
+    #[test]
+    fn min_empty_returns_zero() {
+        assert_eq!(fn_min(&[]), num(0.0));
+        assert_eq!(
+            fn_min(&[CellValue::Text("text".into()), CellValue::Empty]),
+            num(0.0)
+        );
+    }
+
+    #[test]
+    fn max_empty_returns_zero() {
+        assert_eq!(fn_max(&[]), num(0.0));
+        assert_eq!(
+            fn_max(&[CellValue::Text("text".into()), CellValue::Empty]),
+            num(0.0)
+        );
+    }
+
+    #[test]
+    fn count_skips_text_and_empty() {
+        assert_eq!(
+            fn_count(&[
+                num(0.0),
+                CellValue::Text("42".into()),
+                CellValue::Empty,
+                num(-3.0),
+                CellValue::Text("text".into()),
+            ]),
+            num(2.0)
+        );
+        assert_eq!(fn_count(&[]), num(0.0));
+        assert_eq!(
+            fn_count(&[CellValue::Text("42".into()), CellValue::Empty]),
+            num(0.0)
+        );
     }
 
     fn extract_number(v: CellValue) -> f64 {

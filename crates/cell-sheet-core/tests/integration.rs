@@ -41,6 +41,29 @@ fn cell_format_roundtrip_with_formulas() {
 }
 
 #[test]
+fn cell_format_preserves_formula_with_absolute_refs() {
+    let mut sheet = Sheet::new();
+    let mut deps = DepGraph::new();
+    sheet.set_cell((0, 0), "10");
+    sheet.set_cell((0, 1), "20");
+    set_formula(&mut sheet, &mut deps, (0, 2), "=$A$1+$B$1");
+    recalculate(&mut sheet, &deps);
+
+    let mut buf = Vec::new();
+    write_cell_format(&sheet, &mut buf).unwrap();
+    let mut restored = read_cell_format(buf.as_slice()).unwrap();
+    assert_eq!(restored.get_cell((0, 2)).unwrap().raw, "=$A$1+$B$1");
+
+    let mut restored_deps = DepGraph::new();
+    cell_sheet_core::engine::SheetEngine::new(&mut restored, &mut restored_deps)
+        .rebuild_formulas_and_recalculate();
+    assert_eq!(
+        restored.get_cell((0, 2)).unwrap().value,
+        CellValue::Number(30.0)
+    );
+}
+
+#[test]
 fn formula_chain_recalculation() {
     let mut sheet = Sheet::new();
     let mut deps = DepGraph::new();
@@ -85,6 +108,31 @@ fn csv_export_flattens_formulas() {
     write_csv(&sheet, &mut buf, b',').unwrap();
     let output = String::from_utf8(buf).unwrap();
     assert_eq!(output, "10,20,30\n");
+}
+
+#[test]
+fn shared_formulas_preserve_raw_text_on_reload_and_export_values() {
+    let mut sheet = Sheet::new();
+    let mut deps = DepGraph::new();
+    let formulas = ["=sum( A1:B1 )", "=SUM(A2:B2)"];
+    for (row, raw) in formulas.iter().enumerate() {
+        sheet.set_cell((row, 0), &(row + 1).to_string());
+        sheet.set_cell((row, 1), "10");
+        set_formula(&mut sheet, &mut deps, (row, 2), raw);
+    }
+    recalculate(&mut sheet, &deps);
+    let mut native = Vec::new();
+    write_cell_format(&sheet, &mut native).unwrap();
+    let mut reloaded = read_cell_format(native.as_slice()).unwrap();
+    let mut reloaded_deps = DepGraph::new();
+    cell_sheet_core::engine::SheetEngine::new(&mut reloaded, &mut reloaded_deps)
+        .rebuild_formulas_and_recalculate();
+    for (row, raw) in formulas.iter().enumerate() {
+        assert_eq!(&reloaded.get_cell((row, 2)).unwrap().raw, raw);
+    }
+    let mut csv = Vec::new();
+    write_csv(&reloaded, &mut csv, b',').unwrap();
+    assert_eq!(String::from_utf8(csv).unwrap(), "1,10,11\n2,10,12\n");
 }
 
 #[test]

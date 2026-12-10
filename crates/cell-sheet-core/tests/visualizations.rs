@@ -133,6 +133,27 @@ fn invalid_sparklines_report_errors_instead_of_silently_drawing_nothing() {
 }
 
 #[test]
+fn copied_sparklines_with_shared_structure_read_their_own_rows() {
+    let mut sheet = Sheet::new();
+    let mut deps = DepGraph::new();
+    let mut engine = SheetEngine::new(&mut sheet, &mut deps);
+    for (pos, raw) in [((0, 0), "1"), ((0, 1), "2"), ((1, 0), "3"), ((1, 1), "4")] {
+        engine.set_cell_raw(pos, raw);
+    }
+    engine.set_cell_raw((0, 2), "=SPARKLINE(A1:B1,\"line\",0,A1+9)");
+    engine.set_cell_raw((1, 2), "=SPARKLINE(A2:B2,\"line\",0,A2+9)");
+    engine.recalculate();
+    assert_eq!(
+        sheet.get_cell((1, 2)).unwrap().value,
+        CellValue::Visual(Visualization::Sparkline {
+            values: vec![3.0, 4.0],
+            kind: SparklineKind::Line,
+            bounds: Some((0.0, 12.0)),
+        })
+    );
+}
+
+#[test]
 fn visual_values_are_not_accidentally_used_as_numbers() {
     assert_eq!(eval("BAR(1)+1"), CellValue::Error(CellError::Value));
     assert_eq!(eval("ROUND(BAR(1))"), CellValue::Error(CellError::Value));

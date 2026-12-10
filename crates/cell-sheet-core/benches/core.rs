@@ -46,6 +46,24 @@ fn bench_formula_recalc_10k(c: &mut Criterion) {
             BatchSize::PerIteration,
         )
     });
+
+    c.bench_function("formula_recalc_10k_warm", |b| {
+        b.iter(|| recalculate(black_box(&mut sheet), black_box(&deps)))
+    });
+}
+
+fn bench_formula_setup_10k(c: &mut Criterion) {
+    c.bench_function("formula_setup_10k", |b| {
+        b.iter(|| {
+            let mut sheet = Sheet::new();
+            let mut deps = DepGraph::new();
+            for row in 0..10_000 {
+                let formula = format!("=A{}*B{}", row + 1, row + 1);
+                set_formula(&mut sheet, &mut deps, (row, 2), &formula);
+            }
+            black_box((sheet, deps))
+        })
+    });
 }
 
 fn bench_mark_dirty_chain(c: &mut Criterion) {
@@ -114,12 +132,45 @@ fn bench_range_sum_10k(c: &mut Criterion) {
     });
 }
 
+fn bench_range_dependencies(c: &mut Criterion) {
+    let mut group = c.benchmark_group("range_dependencies");
+    for rows in [1_000, 10_000, 100_000] {
+        let formula = format!("=SUM(A1:A{rows})");
+        group.bench_function(format!("register/{rows}"), |b| {
+            b.iter(|| {
+                let mut sheet = Sheet::new();
+                let mut deps = DepGraph::new();
+                set_formula(&mut sheet, &mut deps, (0, 1), black_box(&formula));
+                black_box(deps)
+            });
+        });
+    }
+    for count in [1_000, 10_000, 100_000] {
+        let mut sheet = Sheet::new();
+        let mut deps = DepGraph::new();
+        for row in 0..count {
+            let formula = format!("=SUM(A{}:C{})", row + 1, row + 1);
+            set_formula(&mut sheet, &mut deps, (row, 10), &formula);
+        }
+        let row = count / 2;
+        group.bench_function(format!("mark_dirty_disjoint/{count}"), |b| {
+            b.iter(|| {
+                sheet.cells.get_mut(&(row, 10)).unwrap().dirty = false;
+                mark_dirty(black_box(&mut sheet), black_box(&deps), (row, 1));
+            });
+        });
+    }
+    group.finish();
+}
+
 criterion_group!(
     benches,
     bench_csv_load_100k,
     bench_formula_recalc_10k,
+    bench_formula_setup_10k,
     bench_mark_dirty_chain,
     bench_recalculate_wide_dag,
     bench_range_sum_10k,
+    bench_range_dependencies,
 );
 criterion_main!(benches);
