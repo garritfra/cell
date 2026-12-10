@@ -117,6 +117,20 @@ impl NormalState {
             };
         }
 
+        // A pending `r` consumes the next keypress as the replacement, before
+        // digit handling so that `r5` writes 5 instead of extending a count.
+        // Esc, Ctrl combos, and non-char keys cancel.
+        if self.pending == Some('r') {
+            self.pending = None;
+            self.discard_count();
+            return match key.code {
+                KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    Action::EditCell(app.cursor, c.to_string())
+                }
+                _ => Action::Noop,
+            };
+        }
+
         // Esc clears any partially-typed command (count + pending op).
         // Match vim: a half-typed `5d` followed by Esc cancels.
         if key.code == KeyCode::Esc {
@@ -379,6 +393,10 @@ impl NormalState {
             }
             KeyCode::Char('z') => {
                 self.pending = Some('z');
+                Action::Noop
+            }
+            KeyCode::Char('r') => {
+                self.pending = Some('r');
                 Action::Noop
             }
             KeyCode::Char('m') => {
@@ -1556,6 +1574,77 @@ mod tests {
             state.handle_key(key(KeyCode::Char('x')), &app),
             Action::Noop
         );
+        assert!(state.pending.is_none());
+    }
+
+    // --- r{char} replace ---------------------------------------------------
+
+    #[test]
+    fn r_then_char_edits_cursor_cell() {
+        let mut app = App::new();
+        app.cursor = (2, 1);
+        let mut state = NormalState::new();
+        assert_eq!(
+            state.handle_key(key(KeyCode::Char('r')), &app),
+            Action::Noop
+        );
+        assert_eq!(state.pending_op(), Some('r'));
+        assert_eq!(
+            state.handle_key(key(KeyCode::Char('x')), &app),
+            Action::EditCell((2, 1), "x".into())
+        );
+        assert!(state.pending.is_none());
+    }
+
+    #[test]
+    fn r_then_digit_replaces_instead_of_counting() {
+        let app = App::new();
+        let mut state = NormalState::new();
+        assert_eq!(
+            feed(&mut state, &app, "r5"),
+            Action::EditCell((0, 0), "5".into())
+        );
+        assert!(state.pending_count.is_none());
+        assert!(state.pending_motion_count.is_none());
+        assert_eq!(
+            state.handle_key(key(KeyCode::Char('j')), &app),
+            Action::MoveCursor(Direction::Down, 1)
+        );
+    }
+
+    #[test]
+    fn r_accepts_shifted_and_command_chars() {
+        let app = App::new();
+        let mut state = NormalState::new();
+        for c in ['A', 'r', ':', 'd', '0'] {
+            state.handle_key(key(KeyCode::Char('r')), &app);
+            assert_eq!(
+                state.handle_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::SHIFT), &app),
+                Action::EditCell((0, 0), c.to_string())
+            );
+        }
+    }
+
+    #[test]
+    fn r_then_esc_cancels_cleanly() {
+        let app = App::new();
+        let mut state = NormalState::new();
+        feed(&mut state, &app, "3r");
+        assert_eq!(state.handle_key(key(KeyCode::Esc), &app), Action::Noop);
+        assert!(state.pending.is_none());
+        assert!(state.pending_count.is_none());
+        assert_eq!(
+            state.handle_key(key(KeyCode::Char('j')), &app),
+            Action::MoveCursor(Direction::Down, 1)
+        );
+    }
+
+    #[test]
+    fn r_then_ctrl_key_cancels() {
+        let app = App::new();
+        let mut state = NormalState::new();
+        state.handle_key(key(KeyCode::Char('r')), &app);
+        assert_eq!(state.handle_key(ctrl_key('a'), &app), Action::Noop);
         assert!(state.pending.is_none());
     }
 }

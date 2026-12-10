@@ -1,7 +1,7 @@
 use crate::action::{Action, CaseOp, Direction, Mode};
 use crate::app::App;
 use cell_sheet_core::model::CellPos;
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 const COUNT_CAP: usize = 1_000_000;
 
@@ -18,6 +18,8 @@ pub struct VisualState {
     /// Numeric count accumulated from digit keys while in visual mode, so
     /// that `5j` extends the selection by 5 rows instead of 1.
     pending_count: Option<usize>,
+    /// Set after `r` so the next keypress fills the selection.
+    pending_replace: bool,
 }
 
 impl VisualState {
@@ -26,6 +28,7 @@ impl VisualState {
             anchor,
             kind,
             pending_count: None,
+            pending_replace: false,
         }
     }
 
@@ -52,6 +55,23 @@ impl VisualState {
 
     pub fn handle_key(&mut self, key: KeyEvent, app: &App) -> Action {
         let (start, end) = self.selection(app.cursor);
+
+        // A pending `r` consumes the next key as the fill value. Esc, Ctrl
+        // combos, and non-char keys cancel the replace but keep the selection.
+        if self.pending_replace {
+            self.pending_replace = false;
+            self.pending_count = None;
+            return match key.code {
+                KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    Action::FillRange {
+                        start,
+                        end,
+                        raw: c.to_string(),
+                    }
+                }
+                _ => Action::Noop,
+            };
+        }
 
         // Digit keys accumulate a count prefix for motions (`5j`, `3l`).
         if let KeyCode::Char(c) = key.code {
@@ -92,6 +112,11 @@ impl VisualState {
                 self.pending_count = None;
                 Action::YankRange { start, end }
             }
+            KeyCode::Char('r') => {
+                self.pending_count = None;
+                self.pending_replace = true;
+                Action::Noop
+            }
             KeyCode::Char('u') => {
                 self.pending_count = None;
                 Action::CaseOpRange {
@@ -129,7 +154,6 @@ impl VisualState {
 mod tests {
     use super::*;
     use cell_sheet_core::help::{HelpCategory, HelpRegistry};
-    use crossterm::event::KeyModifiers;
 
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::NONE)
@@ -323,10 +347,63 @@ mod tests {
         );
     }
 
+    // --- r{char} fill ------------------------------------------------------
+
+    #[test]
+    fn r_then_char_fills_selection() {
+        let mut app = App::new();
+        app.cursor = (2, 1);
+        let mut state = VisualState::new((0, 0), VisualKind::Block);
+        assert_eq!(
+            state.handle_key(key(KeyCode::Char('r')), &app),
+            Action::Noop
+        );
+        assert_eq!(
+            state.handle_key(key(KeyCode::Char('0')), &app),
+            Action::FillRange {
+                start: (0, 0),
+                end: (2, 1),
+                raw: "0".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn r_in_line_mode_fills_full_rows() {
+        let mut app = App::new();
+        app.cursor = (1, 3);
+        let mut state = VisualState::new((0, 2), VisualKind::Line);
+        state.handle_key(key(KeyCode::Char('r')), &app);
+        assert_eq!(
+            state.handle_key(key(KeyCode::Char('x')), &app),
+            Action::FillRange {
+                start: (0, 0),
+                end: (1, usize::MAX),
+                raw: "x".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn r_then_esc_cancels_replace_but_stays_in_visual() {
+        let app = App::new();
+        let mut state = VisualState::new((0, 0), VisualKind::Character);
+        state.handle_key(key(KeyCode::Char('r')), &app);
+        assert_eq!(state.handle_key(key(KeyCode::Esc), &app), Action::Noop);
+        assert_eq!(
+            state.handle_key(key(KeyCode::Char('j')), &app),
+            Action::MoveCursor(Direction::Down, 1)
+        );
+        assert_eq!(
+            state.handle_key(key(KeyCode::Esc), &app),
+            Action::ChangeMode(Mode::Normal)
+        );
+    }
+
     // --- help registry coverage ------------------------------------------
 
     // Keep in sync with the operator arms of `handle_key`: a new key there must be listed here.
-    const VISUAL_OPERATOR_KEYS: &[&str] = &["c", "d", "y", "u", "U", "~", "Esc"];
+    const VISUAL_OPERATOR_KEYS: &[&str] = &["c", "d", "y", "r", "u", "U", "~", "Esc"];
 
     #[test]
     fn every_visual_operator_has_help_entry() {

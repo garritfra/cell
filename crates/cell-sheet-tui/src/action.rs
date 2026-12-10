@@ -63,6 +63,13 @@ pub enum Action {
         start: CellPos,
         end: CellPos,
     },
+    /// Write `raw` into every cell of the inclusive range `[start, end]`
+    /// (visual `r{char}`). One undo entry, one recalculation.
+    FillRange {
+        start: CellPos,
+        end: CellPos,
+        raw: String,
+    },
     ChangeCell(CellPos),
     ChangeRange {
         start: CellPos,

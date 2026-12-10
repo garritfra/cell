@@ -348,6 +348,36 @@ impl App {
                 self.commit_batch();
                 self.last_change = Some(Action::ClearRange { start, end });
             }
+            Action::FillRange { start, end, raw } => {
+                // Unlike clearing, filling must reach selected cells past the
+                // data extent; only line-wise selections (`usize::MAX`) clamp.
+                let max_col = if end.1 == usize::MAX {
+                    self.sheet.col_count.saturating_sub(1)
+                } else {
+                    end.1
+                };
+                let mut changes = Vec::new();
+                self.begin_batch();
+                for row in start.0..=end.0 {
+                    for col in start.1..=max_col {
+                        let old_raw = self
+                            .sheet
+                            .get_cell((row, col))
+                            .map(|c| c.raw.clone())
+                            .unwrap_or_default();
+                        if old_raw != raw {
+                            self.write_cell_raw((row, col), &raw);
+                            changes.push(((row, col), old_raw, raw.clone()));
+                        }
+                    }
+                }
+                if !changes.is_empty() {
+                    self.undo_stack.push(UndoEntry::MultiCellEdit { changes });
+                    self.dirty = true;
+                }
+                self.commit_batch();
+                self.last_change = Some(Action::FillRange { start, end, raw });
+            }
             Action::DeleteRow { start, count } => {
                 let count = count.max(1);
                 let cols = self.sheet.col_count;
