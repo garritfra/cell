@@ -19,7 +19,7 @@ pub static NORMAL_ENTRIES: &[HelpEntry] = &[
                  10 rows downward from the cursor.",
     },
     HelpEntry {
-        tags: &["h"],
+        tags: &["h", "Left"],
         category: HelpCategory::Normal,
         summary: "Move cursor left ([count]h)",
         detail: "Move the cursor one column to the left. Stops at column A.\n\
@@ -27,21 +27,21 @@ pub static NORMAL_ENTRIES: &[HelpEntry] = &[
                  Alias: Left arrow",
     },
     HelpEntry {
-        tags: &["j"],
+        tags: &["j", "Down"],
         category: HelpCategory::Normal,
         summary: "Move cursor down ([count]j)",
         detail: "Move the cursor one row down. With a count prefix, moves\n\
                  [count] rows.\nAlias: Down arrow",
     },
     HelpEntry {
-        tags: &["k"],
+        tags: &["k", "Up"],
         category: HelpCategory::Normal,
         summary: "Move cursor up ([count]k)",
         detail: "Move the cursor one row up. Stops at row 1. With a count\n\
                  prefix, moves [count] rows.\nAlias: Up arrow",
     },
     HelpEntry {
-        tags: &["l"],
+        tags: &["l", "Right"],
         category: HelpCategory::Normal,
         summary: "Move cursor right ([count]l)",
         detail: "Move the cursor one column to the right. With a count prefix,\n\
@@ -423,6 +423,14 @@ pub static NORMAL_ENTRIES: &[HelpEntry] = &[
         category: HelpCategory::Normal,
         summary: "Enter Visual Block mode",
         detail: "Start block (rectangular) selection from the current cell.\nUse h/j/k/l to extend. Press d to delete or y to yank.",
+    },
+    HelpEntry {
+        tags: &[":"],
+        category: HelpCategory::Normal,
+        summary: "Enter Command mode",
+        detail: "Open the command prompt to type an ex-style command such as\n\
+                 :w, :q, :sort, or :help. Press Enter to run it or Esc to\n\
+                 cancel. Up / Down recall earlier commands.",
     },
     HelpEntry {
         tags: &["/"],

@@ -542,6 +542,7 @@ impl NormalState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cell_sheet_core::help::{HelpCategory, HelpRegistry};
     use crossterm::event::KeyEvent;
 
     fn key(code: KeyCode) -> KeyEvent {
@@ -1557,5 +1558,126 @@ mod tests {
             Action::Noop
         );
         assert!(state.pending.is_none());
+    }
+
+    // --- help registry coverage ------------------------------------------
+
+    /// Prefixes whose next key is an argument (`ma`, `'a`, `fx`), not a fixed
+    /// binding. The prefix alone is the help tag.
+    const ARGUMENT_PREFIXES: &[&str] = &["m", "'", "`", "f", "F"];
+
+    fn probe_keys() -> Vec<(String, KeyEvent)> {
+        let mut keys: Vec<(String, KeyEvent)> = (b' '..=b'~')
+            .map(|b| {
+                let c = b as char;
+                let label = if c == ' ' {
+                    "Space".to_string()
+                } else {
+                    c.to_string()
+                };
+                (label, key(KeyCode::Char(c)))
+            })
+            .collect();
+        keys.extend((b'a'..=b'z').map(|b| {
+            let c = b as char;
+            (format!("Ctrl+{}", c.to_ascii_uppercase()), ctrl_key(c))
+        }));
+        keys.extend(
+            [
+                ("Enter", KeyCode::Enter),
+                ("Tab", KeyCode::Tab),
+                ("BackTab", KeyCode::BackTab),
+                ("Backspace", KeyCode::Backspace),
+                ("Delete", KeyCode::Delete),
+                ("Insert", KeyCode::Insert),
+                ("Esc", KeyCode::Esc),
+                ("Left", KeyCode::Left),
+                ("Right", KeyCode::Right),
+                ("Up", KeyCode::Up),
+                ("Down", KeyCode::Down),
+                ("Home", KeyCode::Home),
+                ("End", KeyCode::End),
+                ("PageUp", KeyCode::PageUp),
+                ("PageDown", KeyCode::PageDown),
+            ]
+            .map(|(label, code)| (label.to_string(), key(code))),
+        );
+        keys
+    }
+
+    /// Feed every probe key (and every follow-up key after a prefix such as
+    /// `g` or `d`) through `handle_key` and return the help tag of each
+    /// sequence that does something.
+    fn bound_sequences() -> Vec<String> {
+        let app = App::new();
+        let keys = probe_keys();
+        let mut found = Vec::new();
+        let mut prefixes: Vec<(String, Vec<KeyEvent>)> = vec![(String::new(), Vec::new())];
+        while let Some((prefix_tag, prefix_seq)) = prefixes.pop() {
+            for (label, k) in &keys {
+                // After a prefix only plain non-digit characters can complete
+                // the sequence; digits there are motion counts (`d3j`).
+                let follow_up = matches!(k.code, KeyCode::Char(c) if !c.is_ascii_digit())
+                    && k.modifiers == KeyModifiers::NONE;
+                if !prefix_seq.is_empty() && !follow_up {
+                    continue;
+                }
+                let mut state = NormalState::new();
+                for prev in &prefix_seq {
+                    state.handle_key(*prev, &app);
+                }
+                let action = state.handle_key(*k, &app);
+                let tag = format!("{prefix_tag}{label}");
+                if state.pending_count.is_some() {
+                    found.push("count".to_string());
+                } else if state.pending.is_some() || state.pending_find.is_some() {
+                    if ARGUMENT_PREFIXES.contains(&tag.as_str()) {
+                        found.push(tag);
+                    } else {
+                        let mut seq = prefix_seq.clone();
+                        seq.push(*k);
+                        prefixes.push((tag, seq));
+                    }
+                } else if action != Action::Noop {
+                    found.push(tag);
+                }
+            }
+        }
+        found.sort();
+        found.dedup();
+        found
+    }
+
+    #[test]
+    fn key_probe_finds_known_bindings() {
+        let bound = bound_sequences();
+        for tag in [
+            "count", "j", "Ctrl+O", "Tab", "gg", "d", "dj", "guu", "m", "f",
+        ] {
+            if tag == "d" {
+                assert!(!bound.contains(&tag.to_string()), "`d` is only a prefix");
+            } else {
+                assert!(bound.contains(&tag.to_string()), "probe missed `{tag}`");
+            }
+        }
+    }
+
+    #[test]
+    fn every_normal_key_has_help_entry() {
+        let registry = HelpRegistry::new();
+        let documented: Vec<&str> = registry
+            .by_category(HelpCategory::Normal)
+            .iter()
+            .flat_map(|e| e.tags.iter().copied())
+            .collect();
+        let missing: Vec<String> = bound_sequences()
+            .into_iter()
+            .filter(|tag| !documented.contains(&tag.as_str()))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "Normal-mode keys without a Normal HelpEntry tag in \
+             cell-sheet-core/src/help/entries.rs: {missing:?}"
+        );
     }
 }
