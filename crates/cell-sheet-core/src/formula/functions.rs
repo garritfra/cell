@@ -239,6 +239,43 @@ mod tests {
         CellValue::Number(n)
     }
 
+    #[test]
+    fn min_empty_returns_zero() {
+        assert_eq!(fn_min(&[]), num(0.0));
+        assert_eq!(
+            fn_min(&[CellValue::Text("text".into()), CellValue::Empty]),
+            num(0.0)
+        );
+    }
+
+    #[test]
+    fn max_empty_returns_zero() {
+        assert_eq!(fn_max(&[]), num(0.0));
+        assert_eq!(
+            fn_max(&[CellValue::Text("text".into()), CellValue::Empty]),
+            num(0.0)
+        );
+    }
+
+    #[test]
+    fn count_skips_text_and_empty() {
+        assert_eq!(
+            fn_count(&[
+                num(0.0),
+                CellValue::Text("42".into()),
+                CellValue::Empty,
+                num(-3.0),
+                CellValue::Text("text".into()),
+            ]),
+            num(2.0)
+        );
+        assert_eq!(fn_count(&[]), num(0.0));
+        assert_eq!(
+            fn_count(&[CellValue::Text("42".into()), CellValue::Empty]),
+            num(0.0)
+        );
+    }
+
     fn extract_number(v: CellValue) -> f64 {
         match v {
             CellValue::Number(n) => n,
