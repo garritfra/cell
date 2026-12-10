@@ -14,8 +14,8 @@ pub fn adjust_formula(raw: &str, row_delta: isize, col_delta: isize) -> String {
         Err(_) => return raw.to_string(),
     };
     let mut result = String::from("=");
-    for token in &tokens {
-        match token {
+    for spanned in &tokens {
+        match &spanned.token {
             Token::CellRef {
                 col,
                 row,

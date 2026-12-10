@@ -1,31 +1,43 @@
 use crate::formula::ast::*;
-use crate::formula::token::{tokenize, Token};
+use crate::formula::token::{parse_error, tokenize, Spanned, Token};
 use crate::model::CellError;
 
 struct Parser {
-    tokens: Vec<Token>,
+    tokens: Vec<Spanned>,
     pos: usize,
+    /// Character length of the input, where "unexpected end" errors point.
+    end: usize,
 }
 
 impl Parser {
-    fn new(tokens: Vec<Token>) -> Self {
-        Parser { tokens, pos: 0 }
+    fn new(tokens: Vec<Spanned>, end: usize) -> Self {
+        Parser {
+            tokens,
+            pos: 0,
+            end,
+        }
     }
 
     fn peek(&self) -> Option<&Token> {
-        self.tokens.get(self.pos)
+        self.tokens.get(self.pos).map(|t| &t.token)
     }
 
     fn advance(&mut self) -> Option<&Token> {
-        let tok = self.tokens.get(self.pos);
+        let tok = self.tokens.get(self.pos).map(|t| &t.token);
         self.pos += 1;
         tok
     }
 
+    /// Parse error at the token at `pos`, or at the end of the input.
+    fn error_at(&self, pos: usize) -> CellError {
+        parse_error(self.tokens.get(pos).map_or(self.end, |t| t.offset))
+    }
+
     fn expect(&mut self, expected: &Token) -> Result<(), CellError> {
+        let pos = self.pos;
         match self.advance() {
             Some(tok) if tok == expected => Ok(()),
-            _ => Err(CellError::Parse),
+            _ => Err(self.error_at(pos)),
         }
     }
 
@@ -103,7 +115,11 @@ impl Parser {
     }
 
     fn primary(&mut self) -> Result<Expr, CellError> {
-        let tok = self.advance().ok_or(CellError::Parse)?.clone();
+        let tok_pos = self.pos;
+        let tok = self
+            .advance()
+            .cloned()
+            .ok_or_else(|| self.error_at(tok_pos))?;
         match tok {
             Token::Number(n) => Ok(Expr::Number(n)),
             Token::StringLit(s) => Ok(Expr::Text(s)),
@@ -119,7 +135,11 @@ impl Parser {
 
                 if let Some(Token::Colon) = self.peek() {
                     self.advance();
-                    let end_tok = self.advance().ok_or(CellError::Parse)?.clone();
+                    let end_pos = self.pos;
+                    let end_tok = self
+                        .advance()
+                        .cloned()
+                        .ok_or_else(|| self.error_at(end_pos))?;
                     if let Token::CellRef {
                         col: col2,
                         row: row2,
@@ -134,7 +154,7 @@ impl Parser {
                             end: end_ref,
                         })
                     } else {
-                        Err(CellError::Parse)
+                        Err(self.error_at(end_pos))
                     }
                 } else {
                     Ok(Expr::CellRef(cell_ref))
@@ -158,17 +178,19 @@ impl Parser {
                 self.expect(&Token::RParen)?;
                 Ok(expr)
             }
-            _ => Err(CellError::Parse),
+            _ => Err(self.error_at(tok_pos)),
         }
     }
 }
 
+/// Parses a formula without its leading `=`. A `CellError::Parse` column
+/// counts from the start of `input`.
 pub fn parse(input: &str) -> Result<Expr, CellError> {
     let tokens = tokenize(input)?;
-    let mut parser = Parser::new(tokens);
+    let mut parser = Parser::new(tokens, input.chars().count());
     let expr = parser.expression()?;
     if parser.pos != parser.tokens.len() {
-        return Err(CellError::Parse);
+        return Err(parser.error_at(parser.pos));
     }
     Ok(expr)
 }
@@ -357,6 +379,32 @@ mod tests {
                 },
             }
         );
+    }
+
+    #[test]
+    fn parse_errors_report_one_based_column() {
+        let col = |input| match parse(input) {
+            Err(CellError::Parse { col }) => col,
+            other => panic!("expected parse error for {input:?}, got {other:?}"),
+        };
+        // Unexpected token.
+        assert_eq!(col("1+*2"), 3);
+        assert_eq!(col("SUM(A1 A2)"), 8);
+        // Function name without `(`.
+        assert_eq!(col("SUM A1"), 5);
+        // Range end that is not a cell reference.
+        assert_eq!(col("A1:5"), 4);
+        // Unclosed parenthesis and dangling operator point past the end.
+        assert_eq!(col("(1+2"), 5);
+        assert_eq!(col("1 + "), 5);
+        assert_eq!(col("A1:"), 4);
+        assert_eq!(col(""), 1);
+        // Trailing tokens after a complete expression.
+        assert_eq!(col("1 2"), 3);
+        // Errors from the tokenizer.
+        assert_eq!(col("1 + @"), 5);
+        // Columns count characters, not bytes.
+        assert_eq!(col("\"ü\" +"), 6);
     }
 
     #[test]

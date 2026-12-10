@@ -83,8 +83,9 @@ pub fn run<W: Write>(opts: &Options, out: &mut W) -> Result<(), String> {
     for expr in &opts.evals {
         let formula = expr.strip_prefix('=').unwrap_or(expr);
         let value = eval::evaluate(formula, &sheet);
-        if let CellValue::Error(err) = &value {
-            return Err(format!("evaluation error in {expr:?}: {err}"));
+        if let CellValue::Error(err) = value {
+            let err = err.shift_col(expr.len() - formula.len());
+            return Err(format!("evaluation error in {expr:?}: {}", err.detail()));
         }
         writeln!(out, "{value}").map_err(|e| format!("write error: {e}"))?;
     }
@@ -250,6 +251,25 @@ mod tests {
         let mut out = Vec::new();
         run(&opts, &mut out).unwrap();
         assert_eq!(String::from_utf8(out).unwrap(), "10\n");
+    }
+
+    #[test]
+    fn eval_parse_errors_report_column_in_given_expression() {
+        for (expr, col) in [("=SUM(A1 A2)", 9), ("SUM(A1 A2)", 8)] {
+            let opts = Options {
+                file: PathBuf::new(),
+                stdin_data: Some(b"1\n2\n".to_vec()),
+                reads: vec![],
+                evals: vec![expr.to_string()],
+                writes: vec![],
+                delimiter: None,
+            };
+            let err = run(&opts, &mut Vec::new()).unwrap_err();
+            assert!(
+                err.ends_with(&format!("#PARSE! at col {col}")),
+                "unexpected error for {expr:?}: {err}"
+            );
+        }
     }
 
     #[test]

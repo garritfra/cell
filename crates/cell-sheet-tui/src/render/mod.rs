@@ -8,7 +8,7 @@ mod visual;
 use crate::action::Mode;
 use crate::app::App;
 use crate::mode::mouse::GridLayout;
-use cell_sheet_core::model::CellPos;
+use cell_sheet_core::model::{CellError, CellPos, CellValue};
 use command_line::CommandLine;
 use formula_bar::FormulaBar;
 use grid::Grid;
@@ -94,6 +94,10 @@ pub fn render(
         .as_ref()
         .and_then(|p| p.file_name())
         .and_then(|n| n.to_str());
+    let parse_error = match app.sheet.get_cell(app.cursor).map(|c| &c.value) {
+        Some(CellValue::Error(err @ CellError::Parse { .. })) => Some(err.detail()),
+        _ => None,
+    };
     frame.render_widget(
         StatusBar {
             mode: app.mode,
@@ -102,7 +106,7 @@ pub fn render(
             cursor: app.cursor,
             dirty: app.dirty,
             file_name,
-            message: app.status.as_deref(),
+            message: app.status.as_deref().or(parse_error.as_deref()),
             partial_command,
         },
         chunks[2],
@@ -174,6 +178,35 @@ mod tests {
         );
         app.process_action(Action::ForceSave(Some(csv.clone())));
         assert_eq!(std::fs::read_to_string(csv).unwrap(), "2,2;8\n8,8\n");
+    }
+
+    #[test]
+    fn status_bar_shows_parse_error_column_for_cell_under_cursor() {
+        fn status_line(app: &mut App) -> String {
+            let mut terminal = Terminal::new(TestBackend::new(40, 6)).unwrap();
+            terminal
+                .draw(|frame| render(frame, app, None, 0, None))
+                .unwrap();
+            let buf = terminal.backend().buffer();
+            (0..buf.area.width)
+                .map(|x| buf[(x, 4)].symbol())
+                .collect::<String>()
+        }
+
+        let mut app = App::new();
+        app.process_action(Action::EditCell((0, 0), "=SUM(A2 A3)".into()));
+        assert_eq!(
+            app.sheet.get_cell((0, 0)).unwrap().value.to_string(),
+            "#PARSE!"
+        );
+        assert!(status_line(&mut app).contains("#PARSE! at col 9"));
+
+        app.status.set("Written to x.csv");
+        assert!(status_line(&mut app).contains("Written to x.csv"));
+
+        app.status.clear();
+        app.cursor = (1, 0);
+        assert!(!status_line(&mut app).contains("#PARSE!"));
     }
 
     #[test]

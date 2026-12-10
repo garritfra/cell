@@ -646,7 +646,7 @@ mod tests {
         recalculate(&mut sheet, &deps);
         assert_eq!(
             sheet.get_cell((0, 1)).unwrap().value,
-            CellValue::Error(CellError::Parse)
+            CellValue::Error(CellError::Parse { col: 5 })
         );
         sheet.set_cell((0, 1), "9");
         deps.remove((0, 1));
