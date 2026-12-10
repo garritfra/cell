@@ -252,9 +252,11 @@ fn run_loop(
             mouse_capture_active = app.mouse_enabled;
         }
 
-        let grid_height = terminal.size()?.height.saturating_sub(3) as usize;
+        let term_size = terminal.size()?;
+        let grid_height = term_size.height.saturating_sub(3) as usize;
         // The grid widget uses 1 row for column headers, so data rows = grid_height - 1.
         app.viewport.visible_rows = grid_height.saturating_sub(1);
+        app.viewport.set_grid_width(term_size.width);
 
         let selection = visual_state.as_ref().map(|vs| vs.selection(app.cursor));
         let ic = insert_cursor;
@@ -459,7 +461,8 @@ fn run_loop(
                                 VisualKind::Line => Mode::VisualLine,
                                 VisualKind::Block => Mode::VisualBlock,
                             };
-                            app.viewport.ensure_visible(app.cursor);
+                            app.viewport
+                                .ensure_visible(app.cursor, &app.sheet.col_widths);
                         }
                     }
 

@@ -1,5 +1,5 @@
 use crate::mode::mouse::GridLayout;
-use crate::viewport::Viewport;
+use crate::viewport::{col_width, Viewport, ROW_NUM_WIDTH};
 use cell_sheet_core::model::{col_index_to_label, CellPos, CellValue, Sheet};
 use ratatui::{
     buffer::Buffer,
@@ -17,16 +17,9 @@ pub struct Grid<'a> {
     pub layout_out: &'a mut Option<GridLayout>,
 }
 
-const ROW_NUM_WIDTH: u16 = 5;
-const DEFAULT_COL_WIDTH: u16 = 10;
-
 impl<'a> Grid<'a> {
     fn col_width(&self, col: usize) -> u16 {
-        self.sheet
-            .col_widths
-            .get(col)
-            .copied()
-            .unwrap_or(DEFAULT_COL_WIDTH)
+        col_width(&self.sheet.col_widths, col)
     }
 }
 

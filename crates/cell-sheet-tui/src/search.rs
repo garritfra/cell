@@ -24,7 +24,8 @@ impl App {
                     // and don't overwrite an existing pattern.
                     if let Some(origin) = self.search.origin.take() {
                         self.cursor = origin;
-                        self.viewport.ensure_visible(self.cursor);
+                        self.viewport
+                            .ensure_visible(self.cursor, &self.sheet.col_widths);
                     }
                     return;
                 }
@@ -43,7 +44,8 @@ impl App {
                 if !self.find_from(&pattern, forward, origin, include_origin) {
                     if include_origin {
                         self.cursor = origin;
-                        self.viewport.ensure_visible(self.cursor);
+                        self.viewport
+                            .ensure_visible(self.cursor, &self.sheet.col_widths);
                     }
                     self.status.set(format!("Pattern not found: {}", pattern));
                 }
@@ -63,7 +65,8 @@ impl App {
                 };
                 if pattern.is_empty() {
                     self.cursor = origin;
-                    self.viewport.ensure_visible(self.cursor);
+                    self.viewport
+                        .ensure_visible(self.cursor, &self.sheet.col_widths);
                     return;
                 }
                 let forward = direction == SearchDirection::Forward;
@@ -71,13 +74,15 @@ impl App {
                     // No match: snap back to origin so the user sees they're
                     // not on a stale earlier match.
                     self.cursor = origin;
-                    self.viewport.ensure_visible(self.cursor);
+                    self.viewport
+                        .ensure_visible(self.cursor, &self.sheet.col_widths);
                 }
             }
             Action::CancelSearch => {
                 if let Some(origin) = self.search.origin.take() {
                     self.cursor = origin;
-                    self.viewport.ensure_visible(self.cursor);
+                    self.viewport
+                        .ensure_visible(self.cursor, &self.sheet.col_widths);
                 }
                 self.command.clear_line();
                 self.mode = Mode::Normal;
@@ -175,7 +180,8 @@ impl App {
             if let Some(cell) = self.sheet.get_cell((row, col)) {
                 if cell.value.to_string().to_lowercase().contains(&needle) {
                     self.cursor = (row, col);
-                    self.viewport.ensure_visible(self.cursor);
+                    self.viewport
+                        .ensure_visible(self.cursor, &self.sheet.col_widths);
                     return true;
                 }
             }
@@ -217,7 +223,8 @@ impl App {
                         c.saturating_sub(1).max(col)
                     };
                     self.cursor = (row, landing);
-                    self.viewport.ensure_visible(self.cursor);
+                    self.viewport
+                        .ensure_visible(self.cursor, &self.sheet.col_widths);
                     return;
                 }
             }
@@ -226,7 +233,8 @@ impl App {
                 if cell_starts_with(&self.sheet, (row, c), target) {
                     let landing = if inclusive { c } else { (c + 1).min(col) };
                     self.cursor = (row, landing);
-                    self.viewport.ensure_visible(self.cursor);
+                    self.viewport
+                        .ensure_visible(self.cursor, &self.sheet.col_widths);
                     return;
                 }
             }
