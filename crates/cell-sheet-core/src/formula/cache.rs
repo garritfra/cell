@@ -13,7 +13,8 @@ pub(crate) struct FormulaExpr(pub Expr);
 
 impl FormulaExpr {
     fn parse(raw: &str, home: CellPos) -> Result<Self, CellError> {
-        let mut expr = parser::parse(raw.strip_prefix('=').ok_or(CellError::Parse)?)?;
+        let body = raw.strip_prefix('=').ok_or(CellError::Parse { col: 1 })?;
+        let mut expr = parser::parse(body).map_err(|e| e.shift_col(1))?;
         normalize(&mut expr, home);
         Ok(Self(expr))
     }
@@ -158,7 +159,11 @@ mod tests {
         assert!(Arc::ptr_eq(&first, &cache.get((0, 0), "=1").unwrap()));
         let weak = Arc::downgrade(&first);
         drop(first);
-        assert_eq!(cache.get((0, 0), "=1+"), Err(CellError::Parse));
+        assert_eq!(cache.get((0, 0), "=1+"), Err(CellError::Parse { col: 4 }));
+        assert_eq!(
+            cache.get((0, 0), "=SUM(A1 B1)"),
+            Err(CellError::Parse { col: 9 })
+        );
         assert_eq!(cache.get((0, 0), "=A0"), Err(CellError::Ref));
         assert!(weak.upgrade().is_none());
         cache.get((0, 0), "=2").unwrap();

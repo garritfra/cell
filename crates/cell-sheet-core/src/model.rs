@@ -21,7 +21,32 @@ pub enum CellError {
     Ref,
     Circ,
     Name,
-    Parse,
+    /// `col` is the one-based character column where parsing failed. For a
+    /// cell formula it counts from the start of the raw text, so the leading
+    /// `=` is column 1.
+    Parse {
+        col: usize,
+    },
+}
+
+impl CellError {
+    /// Moves a parse error `chars` columns to the right, for text that was
+    /// parsed without a prefix such as the leading `=`.
+    pub fn shift_col(self, chars: usize) -> Self {
+        match self {
+            CellError::Parse { col } => CellError::Parse { col: col + chars },
+            other => other,
+        }
+    }
+
+    /// A longer message than the error code shown in the cell, e.g.
+    /// `#PARSE! at col 7`.
+    pub fn detail(&self) -> String {
+        match self {
+            CellError::Parse { col } => format!("{self} at col {col}"),
+            _ => self.to_string(),
+        }
+    }
 }
 
 impl fmt::Display for CellError {
@@ -32,7 +57,7 @@ impl fmt::Display for CellError {
             CellError::Ref => write!(f, "#REF!"),
             CellError::Circ => write!(f, "#CIRC!"),
             CellError::Name => write!(f, "#NAME?"),
-            CellError::Parse => write!(f, "#PARSE!"),
+            CellError::Parse { .. } => write!(f, "#PARSE!"),
         }
     }
 }
@@ -277,7 +302,12 @@ mod tests {
         assert_eq!(CellValue::Error(CellError::Ref).to_string(), "#REF!");
         assert_eq!(CellValue::Error(CellError::Circ).to_string(), "#CIRC!");
         assert_eq!(CellValue::Error(CellError::Name).to_string(), "#NAME?");
-        assert_eq!(CellValue::Error(CellError::Parse).to_string(), "#PARSE!");
+        assert_eq!(
+            CellValue::Error(CellError::Parse { col: 7 }).to_string(),
+            "#PARSE!"
+        );
+        assert_eq!(CellError::Parse { col: 7 }.detail(), "#PARSE! at col 7");
+        assert_eq!(CellError::Ref.detail(), "#REF!");
     }
 
     #[test]
