@@ -92,7 +92,7 @@ impl VisualState {
                 self.pending_count = None;
                 Action::YankRange { start, end }
             }
-            KeyCode::Char('Y') => {
+            KeyCode::Char(':') => {
                 self.pending_count = None;
                 let end = if self.kind == VisualKind::Line {
                     (
@@ -106,7 +106,7 @@ impl VisualState {
                 } else {
                     end
                 };
-                Action::FillRange {
+                Action::EnterVisualCommand {
                     source: self.anchor,
                     start,
                     end,
@@ -218,7 +218,7 @@ mod tests {
     }
 
     #[test]
-    fn shift_y_fills_from_anchor_in_either_direction() {
+    fn colon_preserves_selection_and_anchor_in_either_direction() {
         for kind in [VisualKind::Character, VisualKind::Block] {
             for (anchor, cursor) in [((1, 1), (3, 3)), ((3, 3), (1, 1))] {
                 let mut app = App::new();
@@ -226,8 +226,8 @@ mod tests {
                 let mut state = VisualState::new(anchor, kind);
                 state.handle_key(key(KeyCode::Char('3')), &app);
                 assert_eq!(
-                    state.handle_key(key(KeyCode::Char('Y')), &app),
-                    Action::FillRange {
+                    state.handle_key(key(KeyCode::Char(':')), &app),
+                    Action::EnterVisualCommand {
                         source: anchor,
                         start: (1, 1),
                         end: (3, 3),
@@ -239,15 +239,15 @@ mod tests {
     }
 
     #[test]
-    fn shift_y_line_fill_has_finite_column_bounds() {
+    fn colon_line_selection_has_finite_column_bounds() {
         for (cols, expected_last_col) in [(0, 3), (2, 3), (6, 5)] {
             let mut app = App::new();
             app.sheet.col_count = cols;
             app.cursor = (1, 0);
             let mut state = VisualState::new((3, 3), VisualKind::Line);
             assert_eq!(
-                state.handle_key(key(KeyCode::Char('Y')), &app),
-                Action::FillRange {
+                state.handle_key(key(KeyCode::Char(':')), &app),
+                Action::EnterVisualCommand {
                     source: (3, 3),
                     start: (1, 0),
                     end: (3, expected_last_col),
@@ -263,6 +263,16 @@ mod tests {
         assert_eq!(
             state.handle_key(key(KeyCode::Esc), &app),
             Action::ChangeMode(Mode::Normal)
+        );
+    }
+
+    #[test]
+    fn shift_y_does_not_fill() {
+        let app = App::new();
+        let mut state = VisualState::new((0, 0), VisualKind::Character);
+        assert_eq!(
+            state.handle_key(key(KeyCode::Char('Y')), &app),
+            Action::Noop
         );
     }
 
@@ -385,7 +395,7 @@ mod tests {
     // --- help registry coverage ------------------------------------------
 
     // Keep in sync with the operator arms of `handle_key`: a new key there must be listed here.
-    const VISUAL_OPERATOR_KEYS: &[&str] = &["c", "d", "y", "Y", "u", "U", "~", "Esc"];
+    const VISUAL_OPERATOR_KEYS: &[&str] = &["c", "d", "y", ":", "u", "U", "~", "Esc"];
 
     #[test]
     fn every_visual_operator_has_help_entry() {

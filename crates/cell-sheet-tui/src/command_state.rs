@@ -1,9 +1,18 @@
 use crate::action::CommandKind;
+use cell_sheet_core::model::CellPos;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CommandSelection {
+    pub source: CellPos,
+    pub start: CellPos,
+    pub end: CellPos,
+}
 
 #[derive(Debug, Clone)]
 pub struct CommandState {
     pub line: String,
     pub kind: CommandKind,
+    pub selection: Option<CommandSelection>,
     /// Previously executed colon commands, oldest first.
     pub history: Vec<String>,
     /// Index into `history` while the user is cycling with up/down.
@@ -19,6 +28,7 @@ impl Default for CommandState {
         Self {
             line: String::new(),
             kind: CommandKind::Colon,
+            selection: None,
             history: Vec::new(),
             history_idx: None,
             history_scratch: String::new(),
@@ -29,6 +39,7 @@ impl Default for CommandState {
 impl CommandState {
     pub fn enter(&mut self, kind: CommandKind) {
         self.kind = kind;
+        self.selection = None;
         self.line.clear();
         self.reset_history_browse();
     }
@@ -93,6 +104,24 @@ impl CommandState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn entering_a_new_prompt_discards_the_previous_selection() {
+        let mut state = CommandState::default();
+        for kind in [
+            CommandKind::Colon,
+            CommandKind::Slash,
+            CommandKind::Question,
+        ] {
+            state.selection = Some(CommandSelection {
+                source: (1, 1),
+                start: (1, 1),
+                end: (3, 3),
+            });
+            state.enter(kind);
+            assert!(state.selection.is_none());
+        }
+    }
 
     #[test]
     fn records_trimmed_colon_commands_without_consecutive_duplicates() {
