@@ -34,7 +34,7 @@ cell data.psv --delimiter '|' # open with a custom field delimiter
 cat data.csv | cell           # read from stdin (pipe input)
 ```
 
-To explore an example sheet with formulas, ranges, and IF logic:
+To explore an example budget with formulas, ranges, IF logic, and inline charts:
 
 ```sh
 cell examples/demo.cell

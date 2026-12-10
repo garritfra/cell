@@ -5,8 +5,8 @@
 Require target/debug/cell
 
 Set Shell "bash"
-Set Width 1480
-Set Height 600
+Set Width 1720
+Set Height 870
 Set FontSize 22
 Set FontFamily "Menlo"
 Set LineHeight 1.3
@@ -20,11 +20,11 @@ Set CursorBlink false
 Set TypingSpeed 0
 
 Hide
-Type "target/debug/cell examples/charts.cell"
+Type "target/debug/cell examples/demo.cell"
 Enter
-Wait+Screen /Growing/
-Type "2j7l"
-Wait+Screen /SPARKLINE/
+Wait+Screen /Groceries/
+Type "13j4l"
+Wait+Screen /=IF\(E11/
 Show
 Sleep 500ms
 Screenshot assets/cell.png
