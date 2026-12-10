@@ -93,7 +93,7 @@ pub fn write_cell_format<W: Write>(
                     )?;
                 }
                 CellValue::Empty => {}
-                CellValue::Error(_) => {
+                CellValue::Error(_) | CellValue::Visual(_) => {
                     writeln!(
                         writer,
                         "label {} = \"{}\"",

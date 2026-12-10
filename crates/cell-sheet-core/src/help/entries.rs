@@ -700,6 +700,50 @@ pub static COMMAND_ENTRIES: &[HelpEntry] = &[
 
 pub static FORMULA_ENTRIES: &[HelpEntry] = &[
     HelpEntry {
+        tags: &["BAR"],
+        category: HelpCategory::Formula,
+        summary: "Horizontal bar inside a cell",
+        detail: "Usage: =BAR(value, [max])\n\n\
+                 The maximum defaults to 1 and must be positive.\n\
+                 Examples: =BAR(0.75) or =BAR(A1, 100).\n\
+                 The bar uses the column width. Values outside 0..max\n\
+                 show an empty or full bar without changing the value.\n\n\
+                 Charts are visual values, not numbers. Arithmetic returns\n\
+                 #VALUE! and aggregates ignore charts. Use the source cells\n\
+                 for calculations. CSV/TSV and headless output use the\n\
+                 original number. Save as .cell to preserve the chart.\n\n\
+                 Edit with i, confirm with Esc, and undo with u.\n\
+                 Yank/paste adjusts references as for any formula.\n\
+                 See also :help SPARKLINE.",
+    },
+    HelpEntry {
+        tags: &["SPARKLINE", "charts"],
+        category: HelpCategory::Formula,
+        summary: "Column, line, or win/loss chart inside a cell",
+        detail: "Usage: =SPARKLINE(data, [kind], [min, max])\n\n\
+                 =SPARKLINE(A1:F1)\n\
+                 =SPARKLINE(A1:F1, \"line\")\n\
+                 =SPARKLINE(A1:A8, \"winloss\")\n\
+                 =SPARKLINE(A1:F1, \"column\", 0, 100)\n\n\
+                 Kinds: column (default), line, winloss. Names ignore case.\n\
+                 Data can be a range or a single numeric expression.\n\
+                 Ranges use row-major order. Non-numeric cells are skipped.\n\
+                 Errors propagate. Empty data and non-finite numbers return\n\
+                 #VALUE!. Charts resize to fit the column. Narrow column\n\
+                 charts keep the largest-magnitude value per sample group.\n\n\
+                 Column and line charts scale to the data minimum and maximum.\n\
+                 Constant data uses the middle height. Optional min and max\n\
+                 set a shared scale. Both must be finite, with min < max.\n\
+                 Out-of-scale values clip to the scale limits. Winloss shows\n\
+                 positive, negative, and zero values as upper, lower, and\n\
+                 middle marks. Winloss does not accept scale limits.\n\n\
+                 Edit with i and confirm with Esc. Yank/paste adjusts\n\
+                 references. Undo works with u. No chart mode is necessary.\n\
+                 Charts are non-numeric. Arithmetic returns #VALUE! and\n\
+                 aggregates ignore them. CSV/TSV and headless output use\n\
+                 semicolon-separated samples. Save as .cell to keep formulas.",
+    },
+    HelpEntry {
         tags: &["SUM"],
         category: HelpCategory::Formula,
         summary: "Sum values in a range",

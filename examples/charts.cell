@@ -1,0 +1,55 @@
+# cell v1
+
+size 6 9
+
+col-width 0 14
+col-width 1 8
+col-width 2 8
+col-width 3 8
+col-width 4 8
+col-width 5 16
+col-width 6 16
+col-width 7 16
+col-width 8 16
+
+label A0 = "Series"
+label B0 = "Week 1"
+label C0 = "Week 2"
+label D0 = "Week 3"
+label E0 = "Week 4"
+label F0 = "Latest / 100"
+label G0 = "Columns"
+label H0 = "Line"
+label I0 = "Win/loss"
+
+label A1 = "Growing"
+let B1 = 10
+let C1 = 35
+let D1 = 60
+let E1 = 90
+formula F1 = =BAR(E2,100)
+formula G1 = =SPARKLINE(B2:E2,"column",0,100)
+formula H1 = =SPARKLINE(B2:E2,"line",0,100)
+formula I1 = =SPARKLINE(B2:E2,"winloss")
+
+label A2 = "Mixed"
+let B2 = 50
+let C2 = -20
+let D2 = 0
+let E2 = 25
+formula F2 = =BAR(E3,100)
+formula G2 = =SPARKLINE(B3:E3,"column",0,100)
+formula H2 = =SPARKLINE(B3:E3,"line",0,100)
+formula I2 = =SPARKLINE(B3:E3,"winloss")
+
+label A3 = "Steady"
+let B3 = 50
+let C3 = 50
+let D3 = 50
+let E3 = 50
+formula F3 = =BAR(E4,100)
+formula G3 = =SPARKLINE(B4:E4,"column",0,100)
+formula H3 = =SPARKLINE(B4:E4,"line",0,100)
+formula I3 = =SPARKLINE(B4:E4,"winloss")
+
+label A5 = "Edit with i. Esc confirms. Undo with u. :help charts shows chart options."

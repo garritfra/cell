@@ -220,9 +220,43 @@ Formulas start with `=` and support Excel-compatible syntax:
 
 ### Supported Functions (v1)
 
-`SUM`, `AVERAGE`, `COUNT`, `MIN`, `MAX`, `IF`, `ROUND`
+`SUM`, `AVERAGE`, `COUNT`, `MIN`, `MAX`, `IF`, `ROUND`, `BAR`, `SPARKLINE`
 
 Formula compliance with the ODF (OpenDocument Formula) spec is tracked and will expand over time.
+
+### Inline charts
+
+Charts are formulas, not a separate mode. Each chart fits inside one cell and adapts to its column width.
+
+| Formula | Chart |
+| --- | --- |
+| `=BAR(A1, 100)` | Horizontal bar with a maximum of 100 |
+| `=BAR(0.75)` | Horizontal bar with a default maximum of 1 |
+| `=SPARKLINE(A1:F1)` | Column sparkline |
+| `=SPARKLINE(A1:F1, "line")` | Line sparkline |
+| `=SPARKLINE(A1:F1, "winloss")` | Positive, negative, and zero marks |
+| `=SPARKLINE(A1:F1, "column", 0, 100)` | Column sparkline with a fixed scale |
+
+Press `i` to edit a chart formula, then `Esc` to confirm. Yank and paste charts with the usual operators.
+Relative references adjust on paste. `$` references stay fixed. Undo and redo use `u` and `Ctrl-R`.
+The formula bar shows the chart formula. `:help BAR` and `:help charts` explain the chart options.
+Try `cell examples/charts.cell` for a sheet with all four chart types.
+
+Bars clip values to `0..max` without changing the source number. The maximum must be finite and positive.
+Sparklines accept a range or one numeric expression. Ranges use row-major order and skip non-numeric cells.
+Errors propagate. Empty numeric data and non-finite numbers produce `#VALUE!`.
+Chart kind names ignore case.
+
+Column and line sparklines use the data minimum and maximum by default. Constant data uses the middle height.
+Optional scale limits require both a finite minimum and a finite maximum, with the minimum less than the maximum.
+Fixed scales help compare charts across rows. Values outside the scale clip to its limits.
+Win/loss charts use signs only and do not accept scale limits.
+Narrow column charts keep the largest-magnitude value in each sample group. Line charts interpolate samples across the available width.
+
+Charts are visual values, not numbers. Arithmetic on charts returns `#VALUE!`, and aggregate functions ignore charts.
+Use the source cells for calculations. Save as `.cell` to preserve chart formulas.
+CSV/TSV export and headless output use the original number for bars and semicolon-separated numeric samples for sparklines.
+Chart glyphs never become saved data.
 
 ## File Formats
 
@@ -240,11 +274,11 @@ When saving a CSV that contains formulas, cell warns you and suggests saving as 
 | **Language / TUI** | Rust + ratatui | C + ncurses |
 | **Editing model** | True Vim modal editing (`i` → Insert, `ESC` → Normal) | Vim-inspired navigation; `=` to enter a value, `e`/`E` to edit |
 | **Formula syntax** | Excel-compatible (`=SUM(A1:A10)`, `=IF(...)`) | `@`-prefix style (`@sum(A1:A10)`, `@avg(...)`) |
-| **Built-in functions** | SUM, AVERAGE, COUNT, MIN, MAX, IF, ROUND | Extensive (@sum, @avg, @min, @max, @abs, @sqrt, ...) |
+| **Built-in functions** | SUM, AVERAGE, COUNT, MIN, MAX, IF, ROUND, BAR, SPARKLINE | Extensive (@sum, @avg, @min, @max, @abs, @sqrt, ...) |
 | **File formats** | CSV, TSV, `.cell` | CSV, TSV, XLSX/XLS/ODS import, Markdown export, `.sc` |
 | **Cell formatting** | not yet | Bold, italic, underline, RGB colors |
 | **Scripting** | Headless CLI mode (`--read` / `--write` / `--eval`, stdin pipe) | Lua scripting, external C modules, non-interactive mode |
-| **Charting** | not yet | GNUPlot integration |
+| **Charting** | Inline bars and column, line, win/loss sparklines | GNUPlot integration |
 | **Windows support** | ✓ (pre-built binaries) | Limited |
 | **Clipboard** | Built-in | Requires tmux / xclip / pbpaste |
 | **Config file** | not yet | `~/.config/sc-im/scimrc` |

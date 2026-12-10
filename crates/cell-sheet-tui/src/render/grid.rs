@@ -5,6 +5,7 @@ use ratatui::{
     buffer::Buffer,
     layout::Rect,
     style::{Color, Style},
+    text::Line,
     widgets::Widget,
 };
 
@@ -92,33 +93,45 @@ impl<'a> Widget for Grid<'a> {
                     normal_style
                 };
 
-                let display_val = match self.sheet.get_cell(pos) {
-                    Some(cell) => cell.value.to_string(),
+                let cell_value = self.sheet.get_cell(pos).map(|c| &c.value);
+                let display_val = match cell_value {
+                    Some(CellValue::Visual(visual)) => {
+                        super::visual::render(visual, col_w as usize)
+                    }
+                    Some(value) => value.to_string(),
                     None => String::new(),
                 };
-                let is_number = matches!(
-                    self.sheet.get_cell(pos).map(|c| &c.value),
-                    Some(CellValue::Number(_))
-                );
-                let formatted = if is_number {
-                    format!("{:>width$}", display_val, width = col_w as usize)
-                } else {
-                    format!("{:<width$}", display_val, width = col_w as usize)
-                };
-                let truncated = if formatted.len() > col_w as usize {
-                    let mut s = formatted[..col_w as usize - 1].to_string();
-                    s.push('…');
-                    s
-                } else {
-                    formatted
-                };
-                let max_chars = (area.x + area.width).saturating_sub(col_x) as usize;
-                let truncated = &truncated[..truncated.len().min(max_chars)];
-
-                for cx in 0..col_w.min(area.x + area.width - col_x) {
+                let width = col_w.min(area.x + area.width - col_x);
+                for cx in 0..width {
                     buf.set_string(col_x + cx, y, " ", style);
                 }
-                buf.set_string(col_x, y, truncated, style);
+                if width == 0 {
+                    continue;
+                }
+                let display_width = Line::from(display_val.as_str()).width();
+                let padding = if matches!(cell_value, Some(CellValue::Number(_))) {
+                    (col_w as usize).saturating_sub(display_width) as u16
+                } else {
+                    0
+                };
+                let overflow = display_width > col_w as usize;
+                let text_width = if overflow {
+                    width.min(col_w.saturating_sub(1))
+                } else {
+                    width
+                };
+                if padding < text_width {
+                    buf.set_stringn(
+                        col_x + padding,
+                        y,
+                        &display_val,
+                        (text_width - padding) as usize,
+                        style,
+                    );
+                }
+                if overflow && width == col_w {
+                    buf.set_string(col_x + width - 1, y, "…", style);
+                }
             }
         }
     }
@@ -129,6 +142,68 @@ mod tests {
     use super::*;
     use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
+
+    fn render_sheet(sheet: &Sheet, width: u16) -> Buffer {
+        let area = Rect::new(0, 0, width, 3);
+        let mut buf = Buffer::empty(area);
+        Grid {
+            sheet,
+            viewport: &Viewport::new(),
+            cursor: (0, 0),
+            selection: Some(((1, 0), (1, 0))),
+            layout_out: &mut None,
+        }
+        .render(area, &mut buf);
+        buf
+    }
+
+    #[test]
+    fn charts_resize_clip_and_keep_cursor_and_selection_styles() {
+        use cell_sheet_core::engine::SheetEngine;
+        use cell_sheet_core::formula::deps::DepGraph;
+
+        let mut sheet = Sheet::new();
+        let mut deps = DepGraph::new();
+        SheetEngine::new(&mut sheet, &mut deps).set_cell_raw_and_recalculate((0, 0), "=BAR(0.5)");
+        SheetEngine::new(&mut sheet, &mut deps)
+            .set_cell_raw_and_recalculate((1, 0), "=SPARKLINE(1)");
+        for (width, expected) in [(4, "██  "), (8, "████    ")] {
+            sheet.col_widths = vec![width];
+            let buf = render_sheet(&sheet, 20);
+            let text: String = (6..6 + width).map(|x| buf[(x, 1)].symbol()).collect();
+            assert_eq!(text, expected);
+            for x in 6..6 + width {
+                assert_eq!(buf[(x, 1)].bg, Color::Yellow);
+                assert_eq!(buf[(x, 2)].bg, Color::Blue);
+            }
+            assert_eq!(buf[(6 + width, 1)].symbol(), " ");
+        }
+        // Clipping at the terminal edge must not rescale the visible fragment.
+        let clipped = render_sheet(&sheet, 8);
+        assert_eq!(clipped[(6, 1)].symbol(), "█");
+        assert_eq!(clipped[(7, 1)].symbol(), "█");
+        sheet.col_widths = vec![0];
+        render_sheet(&sheet, 8);
+        sheet.col_widths = vec![1];
+        let narrow = render_sheet(&sheet, 8);
+        assert_eq!(narrow[(6, 1)].symbol(), "▌");
+    }
+
+    #[test]
+    fn unicode_text_truncates_without_splitting_bytes_or_crossing_cells() {
+        let mut sheet = Sheet::new();
+        sheet.col_widths = vec![3, 3];
+        sheet.set_cell((0, 0), "éééé");
+        sheet.set_cell((0, 1), "next");
+        let buf = render_sheet(&sheet, 14);
+        assert_eq!(buf[(6, 1)].symbol(), "é");
+        assert_eq!(buf[(7, 1)].symbol(), "é");
+        assert_eq!(buf[(8, 1)].symbol(), "…");
+        assert_eq!(buf[(9, 1)].symbol(), " ");
+        assert_eq!(buf[(10, 1)].symbol(), "n");
+        sheet.col_widths = vec![1];
+        assert_eq!(render_sheet(&sheet, 7)[(6, 1)].symbol(), "…");
+    }
 
     #[test]
     fn render_publishes_grid_layout() {

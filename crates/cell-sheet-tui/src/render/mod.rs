@@ -3,6 +3,7 @@ pub mod formula_bar;
 pub mod grid;
 pub mod help;
 pub mod status_bar;
+mod visual;
 
 use crate::action::Mode;
 use crate::app::App;
@@ -121,9 +122,59 @@ pub fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::action::Action;
     use crate::app::App;
     use ratatui::backend::TestBackend;
     use ratatui::Terminal;
+
+    #[test]
+    fn charts_use_normal_edit_yank_paste_undo_and_save_flows() {
+        use cell_sheet_core::model::CellValue;
+        use cell_sheet_core::visual::{SparklineKind, Visualization};
+
+        let mut app = App::new();
+        for (pos, raw) in [((0, 0), "2"), ((1, 0), "8"), ((0, 1), "=BAR(A1,10)")] {
+            app.process_action(Action::EditCell(pos, raw.into()));
+        }
+        app.cursor = (0, 1);
+        app.process_action(Action::ChangeMode(Mode::Insert));
+        assert_eq!(app.insert_buffer, "=BAR(A1,10)");
+        app.process_action(Action::ChangeMode(Mode::Normal));
+        app.process_action(Action::YankCell((0, 1)));
+        app.process_action(Action::PasteBefore((1, 1)));
+        assert_eq!(app.sheet.get_cell((1, 1)).unwrap().raw, "=BAR(A2,10)");
+        assert_eq!(app.sheet.get_cell((1, 1)).unwrap().value.to_string(), "8");
+        app.process_action(Action::Undo);
+        assert!(app.sheet.get_cell((1, 1)).is_none());
+        app.process_action(Action::Redo);
+        assert_eq!(app.sheet.get_cell((1, 1)).unwrap().value.to_string(), "8");
+
+        app.process_action(Action::EditCell(
+            (0, 1),
+            "=SPARKLINE(A1:A2,\"line\")".into(),
+        ));
+        app.process_action(Action::Undo);
+        assert_eq!(app.sheet.get_cell((0, 1)).unwrap().raw, "=BAR(A1,10)");
+        app.process_action(Action::Redo);
+        assert_eq!(
+            app.sheet.get_cell((0, 1)).unwrap().value,
+            CellValue::Visual(Visualization::Sparkline {
+                values: vec![2.0, 8.0],
+                kind: SparklineKind::Line,
+                bounds: None,
+            })
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let csv = dir.path().join("charts.csv");
+        app.process_action(Action::Save(Some(csv.clone())));
+        assert!(
+            !csv.exists(),
+            "normal save must warn before flattening charts"
+        );
+        app.process_action(Action::ForceSave(Some(csv.clone())));
+        assert_eq!(std::fs::read_to_string(csv).unwrap(), "2,2;8\n8,8\n");
+    }
 
     #[test]
     fn render_writes_layout_to_app_and_overwrites_on_second_call() {
