@@ -1,16 +1,16 @@
 # cell v1
 
-size 6 9
+size 9 9
 
-col-width 0 14
-col-width 1 8
-col-width 2 8
-col-width 3 8
-col-width 4 8
-col-width 5 16
-col-width 6 16
-col-width 7 16
-col-width 8 16
+col-width 0 12
+col-width 1 7
+col-width 2 7
+col-width 3 7
+col-width 4 7
+col-width 5 12
+col-width 6 10
+col-width 7 12
+col-width 8 8
 
 label A0 = "Series"
 label B0 = "Week 1"
@@ -52,4 +52,34 @@ formula G3 = =SPARKLINE(B4:E4,"column",0,100)
 formula H3 = =SPARKLINE(B4:E4,"line",0,100)
 formula I3 = =SPARKLINE(B4:E4,"winloss")
 
-label A5 = "Edit with i. Esc confirms. Undo with u. :help charts shows chart options."
+label A4 = "Declining"
+let B4 = 95
+let C4 = 70
+let D4 = 40
+let E4 = 10
+formula F4 = =BAR(E5,100)
+formula G4 = =SPARKLINE(B5:E5,"column",0,100)
+formula H4 = =SPARKLINE(B5:E5,"line",0,100)
+formula I4 = =SPARKLINE(B5:E5,"winloss")
+
+label A5 = "Volatile"
+let B5 = -25
+let C5 = 80
+let D5 = -10
+let E5 = 65
+formula F5 = =BAR(E6,100)
+formula G5 = =SPARKLINE(B6:E6,"column",0,100)
+formula H5 = =SPARKLINE(B6:E6,"line",0,100)
+formula I5 = =SPARKLINE(B6:E6,"winloss")
+
+label A6 = "Peak"
+let B6 = 15
+let C6 = 100
+let D6 = 55
+let E6 = 30
+formula F6 = =BAR(E7,100)
+formula G6 = =SPARKLINE(B7:E7,"column",0,100)
+formula H6 = =SPARKLINE(B7:E7,"line",0,100)
+formula I6 = =SPARKLINE(B7:E7,"winloss")
+
+label A8 = ":help charts"
