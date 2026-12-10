@@ -1876,6 +1876,49 @@ mod tests {
     // ── Delimiter save warnings ──────────────────────────────────────────────
 
     #[test]
+    fn force_save_cell_formula_sheet_overwrites_csv_with_values() {
+        use crate::mode::command::parse_command;
+
+        let dir = tempfile::tempdir().unwrap();
+        let cell_path = dir.path().join("formulas.cell");
+        let csv_path = dir.path().join("export.csv");
+        let original_csv = "existing,data\n";
+        std::fs::write(&csv_path, original_csv).unwrap();
+
+        let mut app = App::new();
+        app.process_action(Action::EditCell((0, 0), "10".into()));
+        app.process_action(Action::EditCell((0, 1), "20".into()));
+        app.process_action(Action::EditCell((0, 2), "=$A$1+$B$1".into()));
+        app.process_action(parse_command(&format!("w {}", cell_path.display())));
+        let native_contents = std::fs::read_to_string(&cell_path).unwrap();
+        assert!(native_contents.contains("formula C0 = =$A$1+$B$1"));
+        assert_eq!(app.file_format, FileFormat::Cell);
+
+        app.process_action(Action::EditCell((0, 0), "15".into()));
+        app.process_action(parse_command(&format!("w {}", csv_path.display())));
+        assert!(app
+            .status
+            .as_deref()
+            .unwrap()
+            .contains("Sheet contains formulas"));
+        assert_eq!(std::fs::read_to_string(&csv_path).unwrap(), original_csv);
+        assert_eq!(app.file_path.as_ref(), Some(&cell_path));
+        assert_eq!(app.file_format, FileFormat::Cell);
+        assert!(app.dirty);
+
+        app.process_action(parse_command(&format!("w! {}", csv_path.display())));
+        assert_eq!(std::fs::read_to_string(&csv_path).unwrap(), "15,20,35\n");
+        assert_eq!(
+            std::fs::read_to_string(&cell_path).unwrap(),
+            native_contents
+        );
+        assert_eq!(app.file_path.as_ref(), Some(&csv_path));
+        assert_eq!(app.file_format, FileFormat::Csv);
+        assert!(!app.dirty);
+        assert_eq!(raw_at(&app, (0, 2)).as_deref(), Some("=$A$1+$B$1"));
+    }
+
+    #[test]
     fn save_csv_with_non_comma_delimiter_warns() {
         let mut app = App::new();
         // Use a non-existent path so the actual write would fail, but the delimiter

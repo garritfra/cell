@@ -41,6 +41,29 @@ fn cell_format_roundtrip_with_formulas() {
 }
 
 #[test]
+fn cell_format_preserves_formula_with_absolute_refs() {
+    let mut sheet = Sheet::new();
+    let mut deps = DepGraph::new();
+    sheet.set_cell((0, 0), "10");
+    sheet.set_cell((0, 1), "20");
+    set_formula(&mut sheet, &mut deps, (0, 2), "=$A$1+$B$1");
+    recalculate(&mut sheet, &deps);
+
+    let mut buf = Vec::new();
+    write_cell_format(&sheet, &mut buf).unwrap();
+    let mut restored = read_cell_format(buf.as_slice()).unwrap();
+    assert_eq!(restored.get_cell((0, 2)).unwrap().raw, "=$A$1+$B$1");
+
+    let mut restored_deps = DepGraph::new();
+    cell_sheet_core::engine::SheetEngine::new(&mut restored, &mut restored_deps)
+        .rebuild_formulas_and_recalculate();
+    assert_eq!(
+        restored.get_cell((0, 2)).unwrap().value,
+        CellValue::Number(30.0)
+    );
+}
+
+#[test]
 fn formula_chain_recalculation() {
     let mut sheet = Sheet::new();
     let mut deps = DepGraph::new();
