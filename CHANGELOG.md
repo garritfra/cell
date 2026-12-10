@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+## [0.6.0](https://github.com/garritfra/cell/compare/v0.5.3...v0.6.0) - 2026-12-10
+
+### Added
+
+- report column position in formula parse errors ([#150](https://github.com/garritfra/cell/pull/150))
+- add column resizing with keyboard, mouse, and :set width ([#149](https://github.com/garritfra/cell/pull/149))
+- add extensible inline cell charts ([#146](https://github.com/garritfra/cell/pull/146))
+- *(core)* cache formula ASTs by relative structure ([#145](https://github.com/garritfra/cell/pull/145))
+- keep ranges as first-class dependency edges ([#143](https://github.com/garritfra/cell/pull/143))
+
+### Fixed
+
+- *(tui)* scroll horizontally based on actual column widths ([#148](https://github.com/garritfra/cell/pull/148))
+- treat empty cell as equal to "" in = and <> ([#152](https://github.com/garritfra/cell/pull/152))
+
+### Other
+
+- cover formula adjustment and save invariants ([#147](https://github.com/garritfra/cell/pull/147))
+- add unit tests for undo stack ([#142](https://github.com/garritfra/cell/pull/142))
+- *(tui)* cover ClearCell and ChangeCell undo and edge cases ([#141](https://github.com/garritfra/cell/pull/141))
+- *(core)* replace function dispatch match with a FunctionRegistry ([#139](https://github.com/garritfra/cell/pull/139))
+
 ## [0.5.3](https://github.com/garritfra/cell/compare/v0.5.2...v0.5.3) - 2026-12-08
 
 ### Fixed
