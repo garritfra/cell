@@ -9,11 +9,11 @@ use crate::model::{CellError, CellPos, CellValue, Sheet};
 /// the editor.
 const MAX_RANGE_CELLS: usize = 1_000_000;
 
-fn expand_range(start: &CellRef, end: &CellRef) -> Result<Vec<CellPos>, CellError> {
-    let r1 = start.row.min(end.row);
-    let r2 = start.row.max(end.row);
-    let c1 = start.col.min(end.col);
-    let c2 = start.col.max(end.col);
+fn expand_range(start: CellPos, end: CellPos) -> Result<Vec<CellPos>, CellError> {
+    let r1 = start.0.min(end.0);
+    let r2 = start.0.max(end.0);
+    let c1 = start.1.min(end.1);
+    let c2 = start.1.max(end.1);
     let rows = r2.saturating_sub(r1).saturating_add(1);
     let cols = c2.saturating_sub(c1).saturating_add(1);
     let total = rows.checked_mul(cols).ok_or(CellError::Value)?;
@@ -47,12 +47,16 @@ fn cell_value_to_number(v: &CellValue) -> Result<f64, CellError> {
 }
 
 pub(crate) fn eval_expr(expr: &Expr, sheet: &Sheet) -> CellValue {
+    eval_expr_at(expr, sheet, (0, 0))
+}
+
+pub(crate) fn eval_expr_at(expr: &Expr, sheet: &Sheet, home: CellPos) -> CellValue {
     match expr {
         Expr::Number(n) => CellValue::Number(*n),
         Expr::Text(s) => CellValue::Text(s.clone()),
         Expr::Bool(b) => CellValue::Bool(*b),
         Expr::CellRef(cell_ref) => {
-            let val = resolve_cell(sheet, (cell_ref.row, cell_ref.col));
+            let val = resolve_cell(sheet, cell_ref.position(home));
             if val == CellValue::Empty {
                 CellValue::Number(0.0)
             } else {
@@ -61,15 +65,15 @@ pub(crate) fn eval_expr(expr: &Expr, sheet: &Sheet) -> CellValue {
         }
         Expr::Range { .. } => CellValue::Error(CellError::Value),
         Expr::UnaryNeg(inner) => {
-            let val = eval_expr(inner, sheet);
+            let val = eval_expr_at(inner, sheet, home);
             match cell_value_to_number(&val) {
                 Ok(n) => CellValue::Number(-n),
                 Err(e) => CellValue::Error(e),
             }
         }
         Expr::BinaryOp { op, left, right } => {
-            let lval = eval_expr(left, sheet);
-            let rval = eval_expr(right, sheet);
+            let lval = eval_expr_at(left, sheet, home);
+            let rval = eval_expr_at(right, sheet, home);
 
             if let CellValue::Error(e) = &lval {
                 return CellValue::Error(e.clone());
@@ -150,29 +154,33 @@ pub(crate) fn eval_expr(expr: &Expr, sheet: &Sheet) -> CellValue {
             }
         }
         Expr::FnCall { name, args } => match BUILTINS.get(name) {
-            Some(BuiltIn::Eager(f)) => match eval_args_flat(args, sheet) {
+            Some(BuiltIn::Eager(f)) => match eval_args_flat(args, sheet, home) {
                 Ok(values) => f(&values),
                 Err(e) => CellValue::Error(e),
             },
-            Some(BuiltIn::Lazy(f)) => f(args, sheet),
+            Some(BuiltIn::Lazy(f)) => f(args, sheet, home),
             None => CellValue::Error(CellError::Name),
         },
     }
 }
 
 /// Evaluate function arguments, expanding each range into its cell values.
-fn eval_args_flat(args: &[Expr], sheet: &Sheet) -> Result<Vec<CellValue>, CellError> {
+fn eval_args_flat(
+    args: &[Expr],
+    sheet: &Sheet,
+    home: CellPos,
+) -> Result<Vec<CellValue>, CellError> {
     let mut values = Vec::new();
     for arg in args {
         match arg {
             Expr::Range { start, end } => {
                 values.extend(
-                    expand_range(start, end)?
+                    expand_range(start.position(home), end.position(home))?
                         .into_iter()
                         .map(|pos| resolve_cell(sheet, pos)),
                 );
             }
-            other => values.push(eval_expr(other, sheet)),
+            other => values.push(eval_expr_at(other, sheet, home)),
         }
     }
     Ok(values)

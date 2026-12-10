@@ -88,6 +88,31 @@ fn csv_export_flattens_formulas() {
 }
 
 #[test]
+fn shared_formulas_preserve_raw_text_on_reload_and_export_values() {
+    let mut sheet = Sheet::new();
+    let mut deps = DepGraph::new();
+    let formulas = ["=sum( A1:B1 )", "=SUM(A2:B2)"];
+    for (row, raw) in formulas.iter().enumerate() {
+        sheet.set_cell((row, 0), &(row + 1).to_string());
+        sheet.set_cell((row, 1), "10");
+        set_formula(&mut sheet, &mut deps, (row, 2), raw);
+    }
+    recalculate(&mut sheet, &deps);
+    let mut native = Vec::new();
+    write_cell_format(&sheet, &mut native).unwrap();
+    let mut reloaded = read_cell_format(native.as_slice()).unwrap();
+    let mut reloaded_deps = DepGraph::new();
+    cell_sheet_core::engine::SheetEngine::new(&mut reloaded, &mut reloaded_deps)
+        .rebuild_formulas_and_recalculate();
+    for (row, raw) in formulas.iter().enumerate() {
+        assert_eq!(&reloaded.get_cell((row, 2)).unwrap().raw, raw);
+    }
+    let mut csv = Vec::new();
+    write_csv(&reloaded, &mut csv, b',').unwrap();
+    assert_eq!(String::from_utf8(csv).unwrap(), "1,10,11\n2,10,12\n");
+}
+
+#[test]
 fn col_label_conversion() {
     assert_eq!(col_index_to_label(0), "A");
     assert_eq!(col_index_to_label(25), "Z");

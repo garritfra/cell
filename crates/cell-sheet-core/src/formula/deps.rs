@@ -60,20 +60,22 @@ pub fn extract_deps(formula: &str) -> Vec<CellPos> {
         Err(_) => return vec![],
     };
     let mut deps = Vec::new();
-    collect_refs(&expr, &mut deps);
+    collect_refs(&expr, (0, 0), &mut deps);
     deps
 }
 
-fn collect_refs(expr: &Expr, out: &mut Vec<CellPos>) {
+fn collect_refs(expr: &Expr, home: CellPos, out: &mut Vec<CellPos>) {
     match expr {
         Expr::CellRef(r) => {
-            out.push((r.row, r.col));
+            out.push(r.position(home));
         }
         Expr::Range { start, end } => {
-            let r1 = start.row.min(end.row);
-            let r2 = start.row.max(end.row);
-            let c1 = start.col.min(end.col);
-            let c2 = start.col.max(end.col);
+            let start = start.position(home);
+            let end = end.position(home);
+            let r1 = start.0.min(end.0);
+            let r2 = start.0.max(end.0);
+            let c1 = start.1.min(end.1);
+            let c2 = start.1.max(end.1);
             for r in r1..=r2 {
                 for c in c1..=c2 {
                     out.push((r, c));
@@ -81,13 +83,13 @@ fn collect_refs(expr: &Expr, out: &mut Vec<CellPos>) {
             }
         }
         Expr::BinaryOp { left, right, .. } => {
-            collect_refs(left, out);
-            collect_refs(right, out);
+            collect_refs(left, home, out);
+            collect_refs(right, home, out);
         }
-        Expr::UnaryNeg(inner) => collect_refs(inner, out),
+        Expr::UnaryNeg(inner) => collect_refs(inner, home, out),
         Expr::FnCall { args, .. } => {
             for arg in args {
-                collect_refs(arg, out);
+                collect_refs(arg, home, out);
             }
         }
         _ => {}
@@ -96,8 +98,10 @@ fn collect_refs(expr: &Expr, out: &mut Vec<CellPos>) {
 
 pub fn set_formula(sheet: &mut Sheet, deps: &mut DepGraph, pos: CellPos, raw: &str) {
     sheet.set_cell(pos, raw);
-    let formula = &raw[1..]; // strip '='
-    let dep_list = extract_deps(formula);
+    let mut dep_list = Vec::new();
+    if let Ok(expr) = sheet.formula_expr(pos) {
+        collect_refs(&expr.0, pos, &mut dep_list);
+    }
     deps.set_dependencies(pos, dep_list);
 }
 
@@ -119,6 +123,7 @@ pub fn mark_dirty(sheet: &mut Sheet, deps: &DepGraph, pos: CellPos) {
 }
 
 pub fn recalculate(sheet: &mut Sheet, deps: &DepGraph) {
+    sheet.prune_formula_cache();
     let formula_cells: Vec<CellPos> = sheet
         .cells
         .iter()
@@ -171,12 +176,10 @@ pub fn recalculate(sheet: &mut Sheet, deps: &DepGraph) {
     }
 
     for pos in order {
-        let raw = match sheet.get_cell(pos) {
-            Some(cell) if cell.raw.starts_with('=') => cell.raw.clone(),
-            _ => continue,
+        let value = match sheet.formula_expr(pos) {
+            Ok(expr) => eval::eval_expr_at(&expr.0, sheet, pos),
+            Err(error) => CellValue::Error(error),
         };
-        let formula = &raw[1..];
-        let value = eval::evaluate(formula, sheet);
         if let Some(cell) = sheet.cells.get_mut(&pos) {
             cell.value = value;
             cell.dirty = false;
@@ -304,6 +307,146 @@ mod tests {
         assert_eq!(
             sheet.get_cell((0, 0)).unwrap().value,
             CellValue::Error(CellError::Circ)
+        );
+    }
+
+    #[test]
+    fn shared_formulas_use_their_own_home_and_dependencies() {
+        let mut sheet = Sheet::new();
+        let mut deps = DepGraph::new();
+        for row in 0..3 {
+            sheet.set_cell((row, 0), &(row + 2).to_string());
+            sheet.set_cell((row, 1), &(row + 3).to_string());
+            let raw = format!("=A{}*B{}", row + 1, row + 1);
+            set_formula(&mut sheet, &mut deps, (row, 2), &raw);
+            assert_eq!(
+                deps.dependencies[&(row, 2)],
+                HashSet::from([(row, 0), (row, 1)])
+            );
+            assert_eq!(sheet.get_cell((row, 2)).unwrap().raw, raw);
+        }
+        let first = sheet.formula_expr((0, 2)).unwrap();
+        for row in 1..3 {
+            assert!(std::sync::Arc::ptr_eq(
+                &first,
+                &sheet.formula_expr((row, 2)).unwrap()
+            ));
+        }
+        recalculate(&mut sheet, &deps);
+        for (row, expected) in [6.0, 12.0, 20.0].into_iter().enumerate() {
+            assert_eq!(
+                sheet.get_cell((row, 2)).unwrap().value,
+                CellValue::Number(expected)
+            );
+        }
+        sheet.set_cell((1, 0), "10");
+        mark_dirty(&mut sheet, &deps, (1, 0));
+        recalculate(&mut sheet, &deps);
+        assert_eq!(
+            sheet.get_cell((1, 2)).unwrap().value,
+            CellValue::Number(40.0)
+        );
+        assert!(std::sync::Arc::ptr_eq(
+            &first,
+            &sheet.formula_expr((0, 2)).unwrap()
+        ));
+    }
+
+    #[test]
+    fn cached_ranges_mixed_refs_and_lazy_branches_match_direct_evaluation() {
+        let mut sheet = Sheet::new();
+        let mut deps = DepGraph::new();
+        for row in 0..5 {
+            sheet.set_cell((row, 0), &(row + 1).to_string());
+            sheet.set_cell((row, 1), &(row + 2).to_string());
+        }
+        for (pos, raw) in [
+            ((0, 2), "=IF(A1>0,SUM(A1:B2)+$A1+A$1+$A$1,1/0)"),
+            ((1, 2), "=IF(A2>0,SUM(A2:B3)+$A2+A$1+$A$1,1/0)"),
+            ((2, 2), "=IF(A3>0,SUM(B4:A3)+$A3+A$1+$A$1,1/0)"),
+            ((3, 2), "=-A4+ROUND(B4/3,2)"),
+        ] {
+            let expected = eval::evaluate(&raw[1..], &sheet);
+            set_formula(&mut sheet, &mut deps, pos, raw);
+            recalculate(&mut sheet, &deps);
+            assert_eq!(sheet.get_cell(pos).unwrap().value, expected, "{raw}");
+        }
+        assert_eq!(
+            deps.dependencies[&(1, 2)],
+            HashSet::from([(0, 0), (1, 0), (1, 1), (2, 0), (2, 1)])
+        );
+    }
+
+    #[test]
+    fn cache_tracks_replacement_clear_clone_and_sort() {
+        let mut sheet = Sheet::new();
+        let mut deps = DepGraph::new();
+        sheet.set_cell((0, 0), "2");
+        sheet.set_cell((1, 0), "1");
+        set_formula(&mut sheet, &mut deps, (0, 1), "=A1+1");
+        set_formula(&mut sheet, &mut deps, (1, 1), "=A2+1");
+        let mut cloned = sheet.clone();
+        set_formula(&mut cloned, &mut deps, (0, 1), "=A1+5");
+        recalculate(&mut cloned, &deps);
+        assert_eq!(
+            cloned.get_cell((0, 1)).unwrap().value,
+            CellValue::Number(7.0)
+        );
+        recalculate(&mut sheet, &deps);
+        assert_eq!(
+            sheet.get_cell((0, 1)).unwrap().value,
+            CellValue::Number(3.0)
+        );
+        sheet.sort_by_column(0, true);
+        recalculate(&mut sheet, &deps);
+        assert_eq!(sheet.get_cell((0, 1)).unwrap().raw, "=A1+1");
+        assert_eq!(
+            sheet.get_cell((0, 1)).unwrap().value,
+            CellValue::Number(2.0)
+        );
+
+        set_formula(&mut sheet, &mut deps, (0, 1), "=A1+");
+        recalculate(&mut sheet, &deps);
+        assert_eq!(
+            sheet.get_cell((0, 1)).unwrap().value,
+            CellValue::Error(CellError::Parse)
+        );
+        sheet.set_cell((0, 1), "9");
+        deps.remove((0, 1));
+        recalculate(&mut sheet, &deps);
+        assert_eq!(
+            sheet.get_cell((0, 1)).unwrap().value,
+            CellValue::Number(9.0)
+        );
+        sheet.clear_cell((0, 1));
+        set_formula(&mut sheet, &mut deps, (0, 1), "=A1+2");
+        recalculate(&mut sheet, &deps);
+        assert_eq!(
+            sheet.get_cell((0, 1)).unwrap().value,
+            CellValue::Number(3.0)
+        );
+    }
+
+    #[test]
+    fn cache_checks_public_raw_edits_and_cell_moves() {
+        let mut sheet = Sheet::new();
+        let deps = DepGraph::new();
+        sheet.set_cell((0, 0), "5");
+        sheet.set_cell((1, 0), "10");
+        sheet.set_cell((0, 1), "=A1+1");
+        recalculate(&mut sheet, &deps);
+        sheet.cells.get_mut(&(0, 1)).unwrap().raw = "=A1+2".to_owned();
+        recalculate(&mut sheet, &deps);
+        assert_eq!(
+            sheet.get_cell((0, 1)).unwrap().value,
+            CellValue::Number(7.0)
+        );
+        let cell = sheet.cells.remove(&(0, 1)).unwrap();
+        sheet.cells.insert((1, 1), cell);
+        recalculate(&mut sheet, &deps);
+        assert_eq!(
+            sheet.get_cell((1, 1)).unwrap().value,
+            CellValue::Number(7.0)
         );
     }
 }
