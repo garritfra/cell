@@ -1,4 +1,5 @@
 use crate::action::{Action, CommandKind, SearchDirection};
+use cell_sheet_core::formula::{ast::Expr, parser};
 use cell_sheet_core::model::{MAX_COL_WIDTH, MIN_COL_WIDTH};
 use crossterm::event::{KeyCode, KeyEvent};
 use std::path::PathBuf;
@@ -73,6 +74,8 @@ pub fn parse_command(input: &str) -> Action {
         Action::Open(PathBuf::from(path))
     } else if let Some(stripped) = input.strip_prefix("sort ") {
         parse_sort_command(stripped)
+    } else if input.split_whitespace().next() == Some("fill") {
+        parse_fill_command(&input[4..])
     } else if input == "help" {
         Action::ShowHelp(None)
     } else if let Some(stripped) = input.strip_prefix("help ") {
@@ -111,6 +114,22 @@ pub fn parse_command(input: &str) -> Action {
 
 pub fn invalid_width_message() -> String {
     format!("Invalid width: use auto or a whole number from {MIN_COL_WIDTH} to {MAX_COL_WIDTH}")
+}
+
+fn parse_fill_command(args: &str) -> Action {
+    let args = args.trim();
+    if args.is_empty() {
+        return Action::Fill(None);
+    }
+    let range = match parser::parse(args) {
+        Ok(Expr::CellRef(cell)) => Some(((cell.row, cell.col), (cell.row, cell.col))),
+        Ok(Expr::Range { start, end }) => Some(((start.row, start.col), (end.row, end.col))),
+        _ => None,
+    };
+    match range {
+        Some(range) => Action::Fill(Some(range)),
+        None => Action::SetStatus("Invalid fill range. Usage: :fill A1:B3".into()),
+    }
 }
 
 fn parse_sort_command(args: &str) -> Action {
@@ -207,6 +226,48 @@ mod tests {
                 ascending: false
             }
         );
+    }
+
+    #[test]
+    fn parse_fill_without_range_uses_selection() {
+        for input in ["fill", "  fill  ", "fill\t"] {
+            assert_eq!(parse_command(input), Action::Fill(None));
+        }
+    }
+
+    #[test]
+    fn parse_fill_with_explicit_range() {
+        for input in ["fill B2:D5", "fill   b2:d5  ", "fill\tB2 : D5"] {
+            assert_eq!(parse_command(input), Action::Fill(Some(((1, 1), (4, 3)))));
+        }
+        assert_eq!(
+            parse_command("fill D5:B2"),
+            Action::Fill(Some(((4, 3), (1, 1))))
+        );
+        assert_eq!(
+            parse_command("fill C3"),
+            Action::Fill(Some(((2, 2), (2, 2))))
+        );
+    }
+
+    #[test]
+    fn parse_fill_rejects_invalid_ranges() {
+        for input in [
+            "fill A0:B2",
+            "fill A1:",
+            "fill A1:B2:C3",
+            "fill A1 B2",
+            "fill A1:B2 extra",
+            "fill 42",
+            "fill SUM(A1:B2)",
+            "fill A1+1",
+        ] {
+            assert!(
+                matches!(parse_command(input), Action::SetStatus(_)),
+                "{input}"
+            );
+        }
+        assert_eq!(parse_command("filler"), Action::Noop);
     }
 
     #[test]

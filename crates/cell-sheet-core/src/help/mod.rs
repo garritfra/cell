@@ -146,6 +146,15 @@ mod tests {
     }
 
     #[test]
+    fn fill_has_command_help() {
+        let registry = HelpRegistry::new();
+        assert_eq!(registry.find("y-visual").unwrap().summary, "Yank selection");
+        let entry = registry.find(":fill").unwrap();
+        assert_eq!(entry.category, HelpCategory::Command);
+        assert!(std::ptr::eq(entry, registry.find("fill").unwrap()));
+    }
+
+    #[test]
     fn find_not_found() {
         let registry = HelpRegistry::from_entries(&[TEST_ENTRIES]);
         assert!(registry.find("zzz").is_none());

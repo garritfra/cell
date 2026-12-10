@@ -55,6 +55,9 @@ impl App {
                 self.last_change = Some(Action::EditCell(pos, raw));
             }
             Action::ChangeMode(mode) => {
+                if mode == Mode::Normal {
+                    self.command.selection = None;
+                }
                 if mode == Mode::Insert {
                     self.insert_buffer = self
                         .sheet
@@ -66,6 +69,12 @@ impl App {
                     self.command.enter(CommandKind::Colon);
                 }
                 self.mode = mode;
+            }
+            Action::EnterVisualCommand { source, start, end } => {
+                self.command.enter(CommandKind::Colon);
+                self.command.selection =
+                    Some(crate::command_state::CommandSelection { source, start, end });
+                self.mode = Mode::Command;
             }
             Action::Quit { force } => {
                 if !force && self.dirty {
@@ -318,6 +327,32 @@ impl App {
                     block.push(row_data);
                 }
                 self.register = Some(Register::Block(start, block));
+            }
+            Action::Fill(range) => {
+                let selection = self.command.selection.take();
+                let source = selection.map_or(self.cursor, |selection| selection.source);
+                let range =
+                    range.or_else(|| selection.map(|selection| (selection.start, selection.end)));
+                if let Some((start, end)) = range {
+                    self.process_action(Action::FillRange { source, start, end });
+                } else {
+                    self.status
+                        .set("Usage: :fill <range>, or select cells before :fill");
+                }
+            }
+            Action::FillRange { source, start, end } => {
+                let changes =
+                    cell_sheet_core::engine::SheetEngine::new(&mut self.sheet, &mut self.deps)
+                        .fill_range(source, start, end);
+                if !changes.is_empty() {
+                    let count = changes.len();
+                    self.undo_stack.push(UndoEntry::MultiCellEdit { changes });
+                    self.dirty = true;
+                    if self.batch_depth == 0 {
+                        self.recalculate();
+                    }
+                    self.status.set(format!("Filled {count} cells"));
+                }
             }
             Action::ClearRange { start, end } => {
                 let max_col = end.1.min(self.sheet.col_count.saturating_sub(1));
@@ -824,5 +859,189 @@ impl App {
             Action::ResizeColumnEnd => self.finish_column_resize(),
             Action::Open(_) | Action::Resize => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod fill_tests {
+    use super::*;
+    use crate::mode::command::{parse_command, submit};
+    use crate::mode::visual::{VisualKind, VisualState};
+    use cell_sheet_core::model::CellValue;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    #[test]
+    fn visual_colon_fill_uses_anchor_not_cursor() {
+        for kind in [VisualKind::Character, VisualKind::Block, VisualKind::Line] {
+            let mut app = App::new();
+            app.sheet.set_cell((2, 2), "=$A3+C$1");
+            app.cursor = (0, 0);
+            let mut visual = VisualState::new((2, 2), kind);
+            let action =
+                visual.handle_key(KeyEvent::new(KeyCode::Char(':'), KeyModifiers::NONE), &app);
+            app.process_action(action);
+            assert_eq!(app.mode, Mode::Command);
+            assert_eq!(app.command.kind, CommandKind::Colon);
+            assert!(app.command.line.is_empty());
+
+            app.command.line = "fill".into();
+            let action = submit(app.command.kind, &app.command.line);
+            app.command.clear_line();
+            app.mode = Mode::Normal;
+            app.process_action(action);
+
+            assert_eq!(app.sheet.get_cell((0, 0)).unwrap().raw, "=$A1+A$1");
+            assert_eq!(app.sheet.get_cell((2, 2)).unwrap().raw, "=$A3+C$1");
+            assert!(app.command.selection.is_none());
+            app.process_action(Action::Undo);
+            assert!(app.sheet.get_cell((0, 0)).is_none());
+        }
+    }
+
+    #[test]
+    fn normal_fill_command_uses_current_cell_and_explicit_range() {
+        let mut app = App::new();
+        app.cursor = (1, 1);
+        app.sheet.set_cell(app.cursor, "=$A2+B$1");
+        app.process_action(Action::ChangeMode(Mode::Command));
+        app.process_action(parse_command("fill D4:C3"));
+
+        assert_eq!(app.sheet.get_cell((2, 2)).unwrap().raw, "=$A3+C$1");
+        assert_eq!(app.sheet.get_cell((3, 3)).unwrap().raw, "=$A4+D$1");
+        assert!(app.sheet.get_cell((1, 2)).is_none());
+        assert_eq!(app.sheet.get_cell((1, 1)).unwrap().raw, "=$A2+B$1");
+    }
+
+    #[test]
+    fn explicit_range_overrides_visual_selection_but_keeps_anchor() {
+        let mut app = App::new();
+        app.sheet.set_cell((1, 1), "=$A2+B$1");
+        app.cursor = (2, 2);
+        app.process_action(Action::EnterVisualCommand {
+            source: (1, 1),
+            start: (1, 1),
+            end: (2, 2),
+        });
+        app.process_action(parse_command("fill D4"));
+
+        assert_eq!(app.sheet.get_cell((3, 3)).unwrap().raw, "=$A4+D$1");
+        assert!(app.sheet.get_cell((2, 2)).is_none());
+    }
+
+    #[test]
+    fn cancelling_visual_command_does_not_fill_or_reuse_selection() {
+        let mut app = App::new();
+        app.sheet.set_cell((1, 1), "42");
+        app.process_action(Action::EnterVisualCommand {
+            source: (1, 1),
+            start: (0, 0),
+            end: (1, 1),
+        });
+        app.process_action(Action::ChangeMode(Mode::Normal));
+        assert!(app.command.selection.is_none());
+        assert!(!app.dirty);
+        app.process_action(Action::ChangeMode(Mode::Command));
+        app.process_action(parse_command("fill"));
+        assert!(!app.dirty);
+        assert!(app.sheet.get_cell((0, 0)).is_none());
+        assert!(app.status.as_deref().unwrap().starts_with("Usage: :fill"));
+    }
+
+    #[test]
+    fn fill_is_one_undo_step_and_preserves_register() {
+        let mut app = App::new();
+        app.process_action(Action::EditCell((0, 0), "10".into()));
+        app.process_action(Action::EditCell((0, 1), "=A1+1".into()));
+        app.process_action(Action::EditCell((1, 1), "old".into()));
+        app.register = Some(Register::Cell((5, 5), "clipboard".into()));
+        app.dirty = false;
+
+        app.process_action(Action::FillRange {
+            source: (0, 1),
+            start: (0, 1),
+            end: (2, 1),
+        });
+
+        assert!(app.dirty);
+        assert_eq!(app.sheet.get_cell((1, 1)).unwrap().raw, "=A2+1");
+        assert_eq!(app.sheet.get_cell((2, 1)).unwrap().raw, "=A3+1");
+        assert_eq!(
+            app.sheet.get_cell((2, 1)).unwrap().value,
+            CellValue::Number(1.0)
+        );
+        assert!(matches!(
+            &app.register,
+            Some(Register::Cell((5, 5), raw)) if raw == "clipboard"
+        ));
+
+        app.process_action(Action::Undo);
+        assert_eq!(app.sheet.get_cell((1, 1)).unwrap().raw, "old");
+        assert!(app.sheet.get_cell((2, 1)).is_none());
+        assert_eq!(app.sheet.get_cell((0, 1)).unwrap().raw, "=A1+1");
+        app.process_action(Action::Redo);
+        assert_eq!(app.sheet.get_cell((1, 1)).unwrap().raw, "=A2+1");
+        assert_eq!(app.sheet.get_cell((2, 1)).unwrap().raw, "=A3+1");
+        app.process_action(Action::EditCell((2, 0), "20".into()));
+        assert_eq!(
+            app.sheet.get_cell((2, 1)).unwrap().value,
+            CellValue::Number(21.0)
+        );
+    }
+
+    #[test]
+    fn unchanged_fill_does_not_dirty_or_add_undo_step() {
+        let mut app = App::new();
+        app.process_action(Action::EditCell((0, 0), "42".into()));
+        app.dirty = false;
+        app.process_action(Action::FillRange {
+            source: (0, 0),
+            start: (0, 0),
+            end: (0, 0),
+        });
+        assert!(!app.dirty);
+        app.process_action(Action::Undo);
+        assert!(app.sheet.get_cell((0, 0)).is_none());
+    }
+
+    #[test]
+    fn empty_fill_can_be_undone_and_redone() {
+        let mut app = App::new();
+        app.process_action(Action::EditCell((0, 1), "=10+2".into()));
+        app.process_action(Action::FillRange {
+            source: (0, 0),
+            start: (0, 0),
+            end: (0, 1),
+        });
+        assert!(app.sheet.get_cell((0, 1)).is_none());
+        app.process_action(Action::Undo);
+        assert_eq!(
+            app.sheet.get_cell((0, 1)).unwrap().value,
+            CellValue::Number(12.0)
+        );
+        app.process_action(Action::Redo);
+        assert!(app.sheet.get_cell((0, 1)).is_none());
+    }
+
+    #[test]
+    fn fill_defers_recalculation_until_outer_batch_commits() {
+        let mut app = App::new();
+        app.process_action(Action::EditCell((0, 0), "10".into()));
+        app.process_action(Action::EditCell((0, 1), "=$A$1+1".into()));
+        app.process_action(Action::EditCell((0, 2), "=B2+1".into()));
+        app.begin_batch();
+        app.process_action(Action::FillRange {
+            source: (0, 1),
+            start: (0, 1),
+            end: (1, 1),
+        });
+        assert_eq!(
+            app.sheet.get_cell((0, 2)).unwrap().value,
+            CellValue::Number(1.0)
+        );
+        app.commit_batch();
+        assert_eq!(
+            app.sheet.get_cell((0, 2)).unwrap().value,
+            CellValue::Number(12.0)
+        );
     }
 }

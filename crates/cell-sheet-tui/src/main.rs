@@ -258,7 +258,15 @@ fn run_loop(
         app.viewport.visible_rows = grid_height.saturating_sub(1);
         app.viewport.set_grid_width(term_size.width);
 
-        let selection = visual_state.as_ref().map(|vs| vs.selection(app.cursor));
+        let selection = visual_state
+            .as_ref()
+            .map(|vs| vs.selection(app.cursor))
+            .or_else(|| {
+                (app.mode == Mode::Command)
+                    .then_some(app.command.selection)
+                    .flatten()
+                    .map(|selection| (selection.start, selection.end))
+            });
         let ic = insert_cursor;
         // Build vim-style `showcmd` for normal mode: e.g. `5`, `5d`, `g`,
         // `5g`. Other modes don't have a partial command to display.
@@ -344,6 +352,7 @@ fn run_loop(
                                     Action::ChangeMode(Mode::Normal)
                                         | Action::ClearRange { .. }
                                         | Action::YankRange { .. }
+                                        | Action::EnterVisualCommand { .. }
                                         | Action::ChangeRange { .. }
                                         | Action::CaseOpRange { .. }
                                 );
