@@ -72,8 +72,17 @@ pub(crate) fn eval_expr_at(expr: &Expr, sheet: &Sheet, home: CellPos) -> CellVal
             }
         }
         Expr::BinaryOp { op, left, right } => {
-            let lval = eval_expr_at(left, sheet, home);
-            let rval = eval_expr_at(right, sheet, home);
+            let (lval, rval) = if matches!(op, Op::Eq | Op::Neq) {
+                (
+                    eval_eq_operand(left, sheet, home),
+                    eval_eq_operand(right, sheet, home),
+                )
+            } else {
+                (
+                    eval_expr_at(left, sheet, home),
+                    eval_expr_at(right, sheet, home),
+                )
+            };
 
             if let CellValue::Error(e) = &lval {
                 return CellValue::Error(e.clone());
@@ -113,7 +122,17 @@ pub(crate) fn eval_expr_at(expr: &Expr, sheet: &Sheet, home: CellPos) -> CellVal
                     //
                     // Text comparison is case-insensitive (Unicode-aware via
                     // `to_lowercase`), matching Excel/Google Sheets `=` on text.
+                    //
+                    // An empty cell takes the type of the other operand, so it
+                    // equals 0, "" and FALSE.
                     let eq = match (&lval, &rval) {
+                        (CellValue::Empty, CellValue::Empty) => true,
+                        (CellValue::Empty, other) | (other, CellValue::Empty) => match other {
+                            CellValue::Number(n) => n.abs() < f64::EPSILON,
+                            CellValue::Text(s) => s.is_empty(),
+                            CellValue::Bool(b) => !b,
+                            _ => false,
+                        },
                         (CellValue::Number(a), CellValue::Number(b)) => {
                             (a - b).abs() < f64::EPSILON
                         }
@@ -122,7 +141,6 @@ pub(crate) fn eval_expr_at(expr: &Expr, sheet: &Sheet, home: CellPos) -> CellVal
                         }
                         (CellValue::Bool(a), CellValue::Bool(b)) => a == b,
                         (CellValue::Visual(a), CellValue::Visual(b)) => a == b,
-                        (CellValue::Empty, CellValue::Empty) => true,
                         // Mixed types are unequal rather than an error.
                         _ => false,
                     };
@@ -162,6 +180,16 @@ pub(crate) fn eval_expr_at(expr: &Expr, sheet: &Sheet, home: CellPos) -> CellVal
             Some(BuiltIn::Lazy(f)) => f(args, sheet, home),
             None => CellValue::Error(CellError::Name),
         },
+    }
+}
+
+/// Like `eval_expr_at`, but a direct reference to an empty cell stays
+/// `CellValue::Empty` instead of being coerced to `0`, so equality can treat
+/// it as equal to `0`, `""` and `FALSE`.
+fn eval_eq_operand(expr: &Expr, sheet: &Sheet, home: CellPos) -> CellValue {
+    match expr {
+        Expr::CellRef(cell_ref) => resolve_cell(sheet, cell_ref.position(home)),
+        other => eval_expr_at(other, sheet, home),
     }
 }
 
@@ -426,6 +454,71 @@ mod tests {
     fn eval_neq_mixed_types_is_true() {
         assert_eq!(eval("\"1\"<>1"), CellValue::Bool(true));
         assert_eq!(eval("1<>\"1\""), CellValue::Bool(true));
+    }
+
+    #[test]
+    fn eval_eq_empty_cell_equals_empty_string() {
+        let sheet = Sheet::new();
+        assert_eq!(eval_with_sheet("A1=\"\"", &sheet), CellValue::Bool(true));
+        assert_eq!(eval_with_sheet("\"\"=A1", &sheet), CellValue::Bool(true));
+        assert_eq!(eval_with_sheet("A1<>\"\"", &sheet), CellValue::Bool(false));
+    }
+
+    #[test]
+    fn eval_eq_empty_cell_equals_zero() {
+        let sheet = Sheet::new();
+        assert_eq!(eval_with_sheet("A1=0", &sheet), CellValue::Bool(true));
+        assert_eq!(eval_with_sheet("0=A1", &sheet), CellValue::Bool(true));
+        assert_eq!(eval_with_sheet("A1=1", &sheet), CellValue::Bool(false));
+    }
+
+    #[test]
+    fn eval_eq_empty_cell_equals_false() {
+        let sheet = Sheet::new();
+        assert_eq!(eval_with_sheet("A1=FALSE", &sheet), CellValue::Bool(true));
+        assert_eq!(eval_with_sheet("A1=TRUE", &sheet), CellValue::Bool(false));
+    }
+
+    #[test]
+    fn eval_eq_empty_cell_equals_empty_cell() {
+        let sheet = Sheet::new();
+        assert_eq!(eval_with_sheet("A1=B2", &sheet), CellValue::Bool(true));
+    }
+
+    #[test]
+    fn eval_eq_empty_cell_not_equal_to_nonempty_text() {
+        let sheet = Sheet::new();
+        assert_eq!(eval_with_sheet("A1=\"x\"", &sheet), CellValue::Bool(false));
+    }
+
+    #[test]
+    fn eval_eq_nonempty_text_cell_not_equal_to_empty_string() {
+        let mut sheet = Sheet::new();
+        sheet.set_cell((0, 0), "x");
+        assert_eq!(eval_with_sheet("A1=\"\"", &sheet), CellValue::Bool(false));
+        assert_eq!(eval_with_sheet("A1<>\"\"", &sheet), CellValue::Bool(true));
+    }
+
+    #[test]
+    fn eval_eq_zero_cell_not_equal_to_empty_string() {
+        let mut sheet = Sheet::new();
+        sheet.set_cell((0, 0), "0");
+        assert_eq!(eval_with_sheet("A1=\"\"", &sheet), CellValue::Bool(false));
+    }
+
+    #[test]
+    fn eval_eq_empty_string_literal_vs_zero_is_false() {
+        // Only an empty *cell* is polymorphic; a "" literal is plain text, so
+        // it stays unequal to 0 like any other mixed-type comparison.
+        assert_eq!(eval("\"\"=0"), CellValue::Bool(false));
+        assert_eq!(eval("0=\"\""), CellValue::Bool(false));
+    }
+
+    #[test]
+    fn eval_empty_cell_still_zero_in_arithmetic() {
+        let sheet = Sheet::new();
+        assert_eq!(eval_with_sheet("A1+1", &sheet), CellValue::Number(1.0));
+        assert_eq!(eval_with_sheet("A1<1", &sheet), CellValue::Bool(true));
     }
 
     #[test]

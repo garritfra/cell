@@ -815,7 +815,7 @@ pub static FORMULA_ENTRIES: &[HelpEntry] = &[
         tags: &["=", "<>", "equality", "comparison"],
         category: HelpCategory::Formula,
         summary: "Equality operators (`=`, `<>`)",
-        detail: "Compare two values for equality (`=`) or inequality (`<>`).\n\nValues are compared within their own type:\n  - Number vs. Number: numeric comparison.\n  - Text vs. Text:    case-INSENSITIVE string comparison.\n  - Bool vs. Bool:    boolean comparison.\n  - Empty vs. Empty:  equal.\n  - Mixed types:      `=` is FALSE, `<>` is TRUE (no error).\n\nOrdering operators (`<`, `<=`, `>`, `>=`) are numeric-only.\n\nExamples:\n  =IF(A1=C3, A2, 0)         compare two text cells\n  =IF(\"foo\"=\"FOO\", 1, 0)    -> 1 (case-insensitive)\n  =1<>\"1\"                   -> TRUE (mixed types)",
+        detail: "Compare two values for equality (`=`) or inequality (`<>`).\n\nValues are compared within their own type:\n  - Number vs. Number: numeric comparison.\n  - Text vs. Text:    case-INSENSITIVE string comparison.\n  - Bool vs. Bool:    boolean comparison.\n  - Empty cell:       equal to another empty cell, 0, \"\" and FALSE.\n  - Mixed types:      `=` is FALSE, `<>` is TRUE (no error).\n\nOnly an empty cell matches any type: the literal \"\" is text, so \"\"=0 is FALSE.\n\nOrdering operators (`<`, `<=`, `>`, `>=`) are numeric-only.\n\nExamples:\n  =IF(A1=C3, A2, 0)         compare two text cells\n  =IF(\"foo\"=\"FOO\", 1, 0)    -> 1 (case-insensitive)\n  =1<>\"1\"                   -> TRUE (mixed types)\n  =IF(A1=\"\", \"blank\", A1)   -> \"blank\" when A1 is empty",
     },
 ];
 
