@@ -1,14 +1,11 @@
-use crate::action::{Action, CaseOp, Direction, Mode, SearchDirection};
-use crate::app::App;
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+mod keymap;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum FindKind {
-    /// `f<char>` — forward, inclusive.
-    Forward,
-    /// `F<char>` — backward, inclusive.
-    Backward,
-}
+use crate::action::Action;
+use crate::app::App;
+use cell_sheet_core::help::HelpEntry;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use keymap::{parse_keys, Binding, Run, COUNT_HELP, NORMAL_KEYMAP};
+use std::sync::OnceLock;
 
 /// Cap the count buffer at a sane upper bound. Vim accepts huge counts
 /// (and most ops degrade to "until end of buffer"), but we don't want a
@@ -16,15 +13,105 @@ pub enum FindKind {
 /// `dd` / `yy`, or overflow `usize` on 32-bit targets.
 const COUNT_CAP: usize = 1_000_000;
 
+/// One keypress, normalized for keymap lookup. Modifiers other than Ctrl
+/// are ignored, so Shift+g arrives as `Char('G')`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Key {
+    Char(char),
+    Ctrl(char),
+    Code(KeyCode),
+}
+
+impl Key {
+    fn from_event(event: KeyEvent) -> Self {
+        match event.code {
+            KeyCode::Char(c) if event.modifiers.contains(KeyModifiers::CONTROL) => Key::Ctrl(c),
+            KeyCode::Char(c) => Key::Char(c),
+            code => Key::Code(code),
+        }
+    }
+}
+
+/// The counts typed before a binding fired. `outer` is typed before the
+/// first key (`5dd`), `motion` after an operator key (`d3j`).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Count {
+    outer: Option<usize>,
+    motion: Option<usize>,
+}
+
+impl Count {
+    /// The outer count, defaulting to 1.
+    fn or_one(self) -> usize {
+        self.outer.unwrap_or(1).max(1)
+    }
+
+    /// The outer count, if one was typed (`5G` vs `G`).
+    fn typed(self) -> Option<usize> {
+        self.outer
+    }
+
+    /// Outer × motion count, each defaulting to 1: `5d2j` → 10.
+    fn with_motion(self) -> usize {
+        self.or_one()
+            .saturating_mul(self.motion.unwrap_or(1).max(1))
+    }
+
+    fn width_step(self) -> i32 {
+        self.or_one().min(i32::MAX as usize) as i32
+    }
+}
+
+enum Lookup {
+    Exact(&'static Binding),
+    Prefix,
+    None,
+}
+
+fn keymap() -> &'static [(Vec<Key>, &'static Binding)] {
+    static TABLE: OnceLock<Vec<(Vec<Key>, &'static Binding)>> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        NORMAL_KEYMAP
+            .iter()
+            .flat_map(|binding| {
+                binding.keys.iter().map(move |spec| {
+                    let keys = parse_keys(spec)
+                        .unwrap_or_else(|| panic!("invalid key notation `{spec}` in keymap"));
+                    (keys, binding)
+                })
+            })
+            .collect()
+    })
+}
+
+fn lookup(pending: &[Key]) -> Lookup {
+    let mut is_prefix = false;
+    for (keys, binding) in keymap() {
+        if keys.as_slice() == pending {
+            return Lookup::Exact(binding);
+        }
+        is_prefix |= keys.starts_with(pending);
+    }
+    if is_prefix {
+        Lookup::Prefix
+    } else {
+        Lookup::None
+    }
+}
+
+/// Help entries for Normal mode, in display order.
+pub fn help_entries() -> impl Iterator<Item = &'static HelpEntry> {
+    std::iter::once(&COUNT_HELP).chain(NORMAL_KEYMAP.iter().map(|binding| &binding.help))
+}
+
 pub struct NormalState {
-    pub pending: Option<char>,
-    /// Set after `f` or `F` so the next keypress is consumed as the target.
-    pub pending_find: Option<FindKind>,
+    /// Keys of a partially typed sequence (`g`, `gu`, `d`, `m`).
+    pending: Vec<Key>,
     /// Vim-style numeric count prefix accumulated from digit keys. `None`
     /// means "no count typed" — most commands then use a default of 1.
     /// `0` only starts a count *after* the first non-zero digit; before
     /// that, `0` is the `goto-first-column` motion.
-    pub pending_count: Option<usize>,
+    pending_count: Option<usize>,
     /// Count typed *after* an operator key in operator-pending mode (e.g.
     /// the `3` in `d3j`). When both `pending_count` (outer) and this inner
     /// count are present, they are multiplied: `5d2j` → effective count 10.
@@ -34,8 +121,7 @@ pub struct NormalState {
 impl NormalState {
     pub fn new() -> Self {
         NormalState {
-            pending: None,
-            pending_find: None,
+            pending: Vec::new(),
             pending_count: None,
             pending_motion_count: None,
         }
@@ -47,492 +133,101 @@ impl NormalState {
         self.pending_count
     }
 
-    /// Snapshot of the pending operator key (for `showcmd`-style status
-    /// rendering). Does not consume.
-    pub fn pending_op(&self) -> Option<char> {
+    /// The partially typed key sequence (for `showcmd`-style status
+    /// rendering), e.g. `"g"` or `"gu"`.
+    pub fn pending_keys(&self) -> String {
         self.pending
+            .iter()
+            .map(|key| match key {
+                Key::Char(c) => c.to_string(),
+                Key::Ctrl(c) => format!("^{}", c.to_ascii_uppercase()),
+                Key::Code(_) => String::new(),
+            })
+            .collect()
     }
 
-    /// Take the pending count, defaulting to 1, and clear the buffer.
-    /// Use this when an action that respects counts is about to fire.
-    fn take_count(&mut self) -> usize {
-        self.pending_count.take().unwrap_or(1).max(1)
-    }
-
-    /// Discard any pending count without using it. Use when a non-counted
-    /// command fires (e.g. `i`, `:`) so the next keypress starts fresh.
-    fn discard_count(&mut self) {
+    fn reset(&mut self) {
+        self.pending.clear();
         self.pending_count = None;
         self.pending_motion_count = None;
     }
 
-    /// Append a digit to the outer (pre-operator) count buffer with overflow
-    /// protection.
-    fn push_digit(&mut self, d: u32) {
-        let next = self
-            .pending_count
+    fn take_count(&mut self) -> Count {
+        let count = Count {
+            outer: self.pending_count,
+            motion: self.pending_motion_count,
+        };
+        self.reset();
+        count
+    }
+
+    fn push_digit(slot: &mut Option<usize>, d: u32) {
+        let next = slot
             .unwrap_or(0)
             .saturating_mul(10)
             .saturating_add(d as usize)
             .min(COUNT_CAP);
-        self.pending_count = Some(next);
+        *slot = Some(next);
     }
 
-    /// Append a digit to the inner (post-operator) motion count buffer.
-    fn push_motion_digit(&mut self, d: u32) {
-        let next = self
-            .pending_motion_count
-            .unwrap_or(0)
-            .saturating_mul(10)
-            .saturating_add(d as usize)
-            .min(COUNT_CAP);
-        self.pending_motion_count = Some(next);
-    }
-
-    /// Consume both count buffers and return outer × inner (each defaulting to
-    /// 1). Used by operator-pending-then-motion arms to implement vim's count
-    /// multiplication rule (`5d2j` → 10).
-    fn take_motion_count(&mut self) -> usize {
-        let outer = self.pending_count.take().unwrap_or(1).max(1);
-        let inner = self.pending_motion_count.take().unwrap_or(1).max(1);
-        outer.saturating_mul(inner)
-    }
-
-    pub fn handle_key(&mut self, key: KeyEvent, app: &App) -> Action {
-        // A pending `f`/`F` consumes the next keypress as its target,
-        // regardless of modifier (so `f<Shift+a>` still hits 'A'). The
-        // count prefix doesn't apply to f/F (out of scope for now).
-        if let Some(kind) = self.pending_find.take() {
-            self.discard_count();
-            return match key.code {
-                KeyCode::Char(c) => {
-                    let forward = matches!(kind, FindKind::Forward);
-                    Action::FindCharInRow {
-                        ch: c,
-                        forward,
-                        inclusive: true,
-                    }
-                }
+    pub fn handle_key(&mut self, event: KeyEvent, app: &App) -> Action {
+        // A binding such as `f` or `m` consumes the next keypress as its
+        // argument, regardless of modifier (so `f<Shift+a>` still hits 'A').
+        if let Lookup::Exact(Binding {
+            run: Run::WithArg(run),
+            ..
+        }) = lookup(&self.pending)
+        {
+            self.reset();
+            return match event.code {
+                KeyCode::Char(c) => run(app, c),
                 _ => Action::Noop,
             };
         }
 
-        // Esc clears any partially-typed command (count + pending op).
+        // Esc clears any partially-typed command (count + pending keys).
         // Match vim: a half-typed `5d` followed by Esc cancels.
-        if key.code == KeyCode::Esc {
-            self.pending = None;
-            self.pending_count = None;
-            self.pending_motion_count = None;
+        if event.code == KeyCode::Esc {
+            self.reset();
             return Action::Noop;
         }
 
-        // Handle Ctrl combinations first. Counts don't apply to most of
-        // these (Vim itself supports `[count]Ctrl-d` etc., but that's not
-        // in scope here — discard so the next keypress starts fresh).
-        // Exception: Ctrl+a / Ctrl+x consume the count as the step size.
-        if key.modifiers.contains(KeyModifiers::CONTROL) {
-            match key.code {
-                KeyCode::Char('a') => {
-                    let delta = self.take_count() as i64;
-                    return Action::AdjustNumber {
-                        pos: app.cursor,
-                        delta,
-                    };
-                }
-                KeyCode::Char('x') => {
-                    let delta = self.take_count() as i64;
-                    return Action::AdjustNumber {
-                        pos: app.cursor,
-                        delta: -delta,
-                    };
-                }
-                _ => {
-                    self.discard_count();
-                    return match key.code {
-                        KeyCode::Char('d') => Action::HalfPageDown,
-                        KeyCode::Char('u') => Action::HalfPageUp,
-                        KeyCode::Char('f') => Action::PageDown,
-                        KeyCode::Char('b') => Action::PageUp,
-                        KeyCode::Char('r') => Action::Redo,
-                        KeyCode::Char('v') => Action::ChangeMode(Mode::VisualBlock),
-                        KeyCode::Char('e') => Action::ScrollLineDown,
-                        KeyCode::Char('y') => Action::ScrollLineUp,
-                        KeyCode::Char('o') => Action::JumpBack,
-                        _ => Action::Noop,
-                    };
-                }
-            }
-        }
+        let key = Key::from_event(event);
 
         // Digit handling: build up a count prefix.
         // - `1`-`9` always start/extend a count.
         // - `0` is `goto-first-column` ONLY when no count is pending and no
-        //   operator is pending; otherwise it extends the count.
-        // - When an operator is already pending (e.g. after `d`), digits
-        //   feed the *motion* count so that `d3j` works as expected.
-        if let KeyCode::Char(c) = key.code {
+        //   keys are pending; otherwise it extends the count.
+        // - When keys are already pending (e.g. after `d`), digits feed
+        //   the *motion* count so that `d3j` works as expected.
+        if let Key::Char(c) = key {
             if let Some(d) = c.to_digit(10) {
-                if self.pending.is_some() {
-                    // Operator-pending: digit belongs to the motion count.
-                    self.push_motion_digit(d);
+                if !self.pending.is_empty() {
+                    Self::push_digit(&mut self.pending_motion_count, d);
                     return Action::Noop;
                 }
-                if d == 0 && self.pending_count.is_none() {
-                    return Action::GotoFirstCol;
+                if d != 0 || self.pending_count.is_some() {
+                    Self::push_digit(&mut self.pending_count, d);
+                    return Action::Noop;
                 }
-                self.push_digit(d);
-                return Action::Noop;
             }
         }
 
-        // Handle pending operator/prefix sequences. The outer count was
-        // buffered before the operator key was pressed (e.g. `5dd`, `10gg`);
-        // the motion count was buffered after it (e.g. `d3j`, `y2k`).
-        // Marks/`'`/`` ` ``/`z` ignore counts.
-        if let Some(prev) = self.pending.take() {
-            return match (prev, key.code) {
-                ('g', KeyCode::Char('g')) => {
-                    let n = self.pending_count.take();
-                    self.pending_motion_count = None;
-                    match n {
-                        Some(n) => Action::GotoRow(n),
-                        None => Action::GotoFirstRow,
-                    }
+        self.pending.push(key);
+        match lookup(&self.pending) {
+            Lookup::Exact(binding) => match binding.run {
+                Run::Now(run) => {
+                    let count = self.take_count();
+                    run(app, count)
                 }
-                ('g', KeyCode::Char('v')) => {
-                    self.discard_count();
-                    Action::ReselectLastVisual
-                }
-                ('g', KeyCode::Char('u')) => {
-                    self.discard_count();
-                    self.pending = Some('u');
-                    Action::Noop
-                }
-                ('g', KeyCode::Char('U')) => {
-                    self.discard_count();
-                    self.pending = Some('U');
-                    Action::Noop
-                }
-                ('g', KeyCode::Char('~')) => {
-                    self.discard_count();
-                    self.pending = Some('~');
-                    Action::Noop
-                }
-                ('u', KeyCode::Char('u')) => {
-                    self.discard_count();
-                    Action::CaseOpCell {
-                        pos: app.cursor,
-                        op: CaseOp::ToLower,
-                    }
-                }
-                ('U', KeyCode::Char('U')) => {
-                    self.discard_count();
-                    Action::CaseOpCell {
-                        pos: app.cursor,
-                        op: CaseOp::ToUpper,
-                    }
-                }
-                ('~', KeyCode::Char('~')) => {
-                    self.discard_count();
-                    Action::CaseOpCell {
-                        pos: app.cursor,
-                        op: CaseOp::ToggleAll,
-                    }
-                }
-                ('d', KeyCode::Char('d')) => {
-                    let count = self.pending_count.take().unwrap_or(1).max(1);
-                    self.pending_motion_count = None;
-                    Action::DeleteRow {
-                        start: app.cursor.0,
-                        count,
-                    }
-                }
-                ('y', KeyCode::Char('y')) => {
-                    let count = self.pending_count.take().unwrap_or(1).max(1);
-                    self.pending_motion_count = None;
-                    Action::YankRow {
-                        start: app.cursor.0,
-                        count,
-                    }
-                }
-                // Operator + directional motion: clear rows/cells in range.
-                ('d', KeyCode::Char('j')) => {
-                    let n = self.take_motion_count();
-                    Action::ClearRange {
-                        start: (app.cursor.0, 0),
-                        end: (app.cursor.0.saturating_add(n), usize::MAX),
-                    }
-                }
-                ('d', KeyCode::Char('k')) => {
-                    let n = self.take_motion_count();
-                    Action::ClearRange {
-                        start: (app.cursor.0.saturating_sub(n), 0),
-                        end: (app.cursor.0, usize::MAX),
-                    }
-                }
-                ('d', KeyCode::Char('l')) => {
-                    let n = self.take_motion_count();
-                    Action::ClearRange {
-                        start: app.cursor,
-                        end: (app.cursor.0, app.cursor.1.saturating_add(n)),
-                    }
-                }
-                ('d', KeyCode::Char('h')) => {
-                    let n = self.take_motion_count();
-                    Action::ClearRange {
-                        start: (app.cursor.0, app.cursor.1.saturating_sub(n)),
-                        end: app.cursor,
-                    }
-                }
-                // Operator + directional motion: yank rows/cells in range.
-                ('y', KeyCode::Char('j')) => {
-                    let n = self.take_motion_count();
-                    Action::YankRange {
-                        start: (app.cursor.0, 0),
-                        end: (app.cursor.0.saturating_add(n), usize::MAX),
-                    }
-                }
-                ('y', KeyCode::Char('k')) => {
-                    let n = self.take_motion_count();
-                    Action::YankRange {
-                        start: (app.cursor.0.saturating_sub(n), 0),
-                        end: (app.cursor.0, usize::MAX),
-                    }
-                }
-                ('y', KeyCode::Char('l')) => {
-                    let n = self.take_motion_count();
-                    Action::YankRange {
-                        start: app.cursor,
-                        end: (app.cursor.0, app.cursor.1.saturating_add(n)),
-                    }
-                }
-                ('y', KeyCode::Char('h')) => {
-                    let n = self.take_motion_count();
-                    Action::YankRange {
-                        start: (app.cursor.0, app.cursor.1.saturating_sub(n)),
-                        end: app.cursor,
-                    }
-                }
-                ('z', KeyCode::Char('z')) => {
-                    self.discard_count();
-                    Action::ScrollCursorCenter
-                }
-                ('z', KeyCode::Char('t')) => {
-                    self.discard_count();
-                    Action::ScrollCursorTop
-                }
-                ('z', KeyCode::Char('b')) => {
-                    self.discard_count();
-                    Action::ScrollCursorBottom
-                }
-                ('m', KeyCode::Char(c)) if c.is_ascii_lowercase() => {
-                    self.discard_count();
-                    Action::SetMark(c)
-                }
-                ('\'', KeyCode::Char(c)) if c.is_ascii_lowercase() => {
-                    self.discard_count();
-                    Action::JumpToMark {
-                        name: c,
-                        line_wise: true,
-                    }
-                }
-                ('`', KeyCode::Char(c)) if c.is_ascii_lowercase() => {
-                    self.discard_count();
-                    Action::JumpToMark {
-                        name: c,
-                        line_wise: false,
-                    }
-                }
-                _ => {
-                    // Unknown sequence: reset everything (vim's behavior
-                    // is to bell-and-cancel).
-                    self.discard_count();
-                    Action::Noop
-                }
-            };
-        }
-
-        match key.code {
-            KeyCode::Char('h') | KeyCode::Left => {
-                Action::MoveCursor(Direction::Left, self.take_count())
-            }
-            KeyCode::Char('j') | KeyCode::Down => {
-                Action::MoveCursor(Direction::Down, self.take_count())
-            }
-            KeyCode::Char('k') | KeyCode::Up => {
-                Action::MoveCursor(Direction::Up, self.take_count())
-            }
-            KeyCode::Char('l') | KeyCode::Right => {
-                Action::MoveCursor(Direction::Right, self.take_count())
-            }
-            KeyCode::Char('g') => {
-                self.pending = Some('g');
-                Action::Noop
-            }
-            KeyCode::Char('d') => {
-                self.pending = Some('d');
-                Action::Noop
-            }
-            KeyCode::Char('y') => {
-                self.pending = Some('y');
-                Action::Noop
-            }
-            KeyCode::Char('z') => {
-                self.pending = Some('z');
-                Action::Noop
-            }
-            KeyCode::Char('m') => {
-                self.pending = Some('m');
-                Action::Noop
-            }
-            KeyCode::Char('\'') => {
-                self.pending = Some('\'');
-                Action::Noop
-            }
-            KeyCode::Char('`') => {
-                self.pending = Some('`');
-                Action::Noop
-            }
-            KeyCode::Char('H') => {
-                self.discard_count();
-                Action::CursorToViewportTop
-            }
-            KeyCode::Char('M') => {
-                self.discard_count();
-                Action::CursorToViewportMiddle
-            }
-            KeyCode::Char('L') => {
-                self.discard_count();
-                Action::CursorToViewportBottom
-            }
-            KeyCode::Char('G') => match self.pending_count.take() {
-                Some(n) => Action::GotoRow(n),
-                None => Action::GotoLastRow,
+                // Wait for the argument key.
+                Run::WithArg(_) => Action::Noop,
             },
-            KeyCode::Char('$') => {
-                self.discard_count();
-                Action::GotoLastCol
-            }
-            KeyCode::Char('w') => Action::NextNonEmpty(self.take_count()),
-            KeyCode::Char('b') => Action::PrevNonEmpty(self.take_count()),
-            KeyCode::Char('{') => {
-                self.discard_count();
-                Action::BlockJumpUp
-            }
-            KeyCode::Char('}') => {
-                self.discard_count();
-                Action::BlockJumpDown
-            }
-            KeyCode::Char('i') | KeyCode::Char('a') => {
-                self.discard_count();
-                Action::ChangeMode(Mode::Insert)
-            }
-            KeyCode::Char('o') => {
-                self.discard_count();
-                Action::ChangeMode(Mode::Insert)
-            }
-            KeyCode::Char('v') => {
-                self.discard_count();
-                Action::ChangeMode(Mode::Visual)
-            }
-            KeyCode::Char('V') => {
-                self.discard_count();
-                Action::ChangeMode(Mode::VisualLine)
-            }
-            KeyCode::Char(':') => {
-                self.discard_count();
-                Action::ChangeMode(Mode::Command)
-            }
-            KeyCode::Char('c') => {
-                self.discard_count();
-                Action::ChangeCell(app.cursor)
-            }
-            KeyCode::Char('x') => {
-                self.discard_count();
-                Action::ClearCell(app.cursor)
-            }
-            KeyCode::Char('p') => {
-                self.discard_count();
-                Action::Paste(app.cursor)
-            }
-            KeyCode::Char('P') => {
-                self.discard_count();
-                Action::PasteBefore(app.cursor)
-            }
-            KeyCode::Char('u') => {
-                self.discard_count();
-                Action::Undo
-            }
-            KeyCode::Char('/') => {
-                self.discard_count();
-                Action::EnterSearch(SearchDirection::Forward)
-            }
-            KeyCode::Char('?') => {
-                self.discard_count();
-                Action::EnterSearch(SearchDirection::Backward)
-            }
-            KeyCode::Char('n') => {
-                self.discard_count();
-                Action::SearchNext
-            }
-            KeyCode::Char('N') => {
-                self.discard_count();
-                Action::SearchPrev
-            }
-            KeyCode::Char('f') => {
-                self.pending_find = Some(FindKind::Forward);
-                Action::Noop
-            }
-            KeyCode::Char('F') => {
-                self.pending_find = Some(FindKind::Backward);
-                Action::Noop
-            }
-            KeyCode::Char(';') => {
-                self.discard_count();
-                Action::RepeatFind { reversed: false }
-            }
-            KeyCode::Char(',') => {
-                self.discard_count();
-                Action::RepeatFind { reversed: true }
-            }
-            KeyCode::Char('*') => {
-                self.discard_count();
-                Action::SearchCellValue { backward: false }
-            }
-            KeyCode::Char('#') => {
-                self.discard_count();
-                Action::SearchCellValue { backward: true }
-            }
-            KeyCode::Tab => {
-                self.discard_count();
-                Action::JumpForward
-            }
-            KeyCode::Enter => {
-                self.discard_count();
-                Action::ChangeMode(Mode::Insert)
-            }
-            KeyCode::Char('.') => {
-                self.discard_count();
-                Action::RepeatLastChange
-            }
-            KeyCode::Char('~') => {
-                self.discard_count();
-                Action::CaseOpCell {
-                    pos: app.cursor,
-                    op: CaseOp::ToggleFirst,
-                }
-            }
-            KeyCode::Char(c @ ('>' | '<')) => {
-                let step = self.take_count().min(i32::MAX as usize) as i32;
-                Action::AdjustColumnWidth {
-                    col: app.cursor.1,
-                    delta: if c == '>' { step } else { -step },
-                }
-            }
-            _ => {
-                // Unknown key: throw away any pending count so we don't
-                // silently apply it to the next valid command.
-                self.discard_count();
+            Lookup::Prefix => Action::Noop,
+            Lookup::None => {
+                // Unknown sequence: reset everything (vim's behavior is to
+                // bell-and-cancel) so a stray count isn't applied later.
+                self.reset();
                 Action::Noop
             }
         }
@@ -542,6 +237,7 @@ impl NormalState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::action::{CaseOp, Direction, Mode, SearchDirection};
     use cell_sheet_core::help::{HelpCategory, HelpRegistry};
     use crossterm::event::KeyEvent;
 
@@ -852,7 +548,7 @@ mod tests {
             state.handle_key(key(KeyCode::Char('q')), &app),
             Action::Noop
         );
-        assert!(state.pending.is_none());
+        assert!(state.pending.is_empty());
     }
 
     #[test]
@@ -1223,10 +919,10 @@ mod tests {
         let _ = state.handle_key(key(KeyCode::Char('5')), &app);
         let _ = state.handle_key(key(KeyCode::Char('d')), &app);
         assert_eq!(state.pending_count, Some(5));
-        assert_eq!(state.pending, Some('d'));
+        assert_eq!(state.pending_keys(), "d");
         let _ = state.handle_key(key(KeyCode::Esc), &app);
         assert!(state.pending_count.is_none());
-        assert!(state.pending.is_none());
+        assert!(state.pending.is_empty());
         assert!(state.pending_motion_count.is_none());
     }
 
@@ -1292,12 +988,12 @@ mod tests {
     }
 
     #[test]
-    fn pending_op_accessor() {
+    fn pending_keys_accessor() {
         let app = App::new();
         let mut state = NormalState::new();
-        assert_eq!(state.pending_op(), None);
+        assert_eq!(state.pending_keys(), "");
         let _ = state.handle_key(key(KeyCode::Char('d')), &app);
-        assert_eq!(state.pending_op(), Some('d'));
+        assert_eq!(state.pending_keys(), "d");
     }
 
     // --- operator-pending + motion tests ---------------------------------
@@ -1416,10 +1112,10 @@ mod tests {
         let mut state = NormalState::new();
         let _ = state.handle_key(key(KeyCode::Char('d')), &app);
         let _ = state.handle_key(key(KeyCode::Char('5')), &app);
-        assert_eq!(state.pending, Some('d'));
+        assert_eq!(state.pending_keys(), "d");
         assert_eq!(state.pending_motion_count, Some(5));
         let _ = state.handle_key(key(KeyCode::Esc), &app);
-        assert!(state.pending.is_none());
+        assert!(state.pending.is_empty());
         assert!(state.pending_count.is_none());
         assert!(state.pending_motion_count.is_none());
         // Next keypress should not carry any orphaned counts.
@@ -1557,127 +1253,107 @@ mod tests {
             state.handle_key(key(KeyCode::Char('x')), &app),
             Action::Noop
         );
-        assert!(state.pending.is_none());
+        assert!(state.pending.is_empty());
     }
 
-    // --- help registry coverage ------------------------------------------
-
-    /// Prefixes whose next key is an argument (`ma`, `'a`, `fx`), not a fixed
-    /// binding. The prefix alone is the help tag.
-    const ARGUMENT_PREFIXES: &[&str] = &["m", "'", "`", "f", "F"];
-
-    fn probe_keys() -> Vec<(String, KeyEvent)> {
-        let mut keys: Vec<(String, KeyEvent)> = (b' '..=b'~')
-            .map(|b| {
-                let c = b as char;
-                let label = if c == ' ' {
-                    "Space".to_string()
-                } else {
-                    c.to_string()
-                };
-                (label, key(KeyCode::Char(c)))
-            })
-            .collect();
-        keys.extend((b'a'..=b'z').map(|b| {
-            let c = b as char;
-            (format!("Ctrl+{}", c.to_ascii_uppercase()), ctrl_key(c))
-        }));
-        keys.extend(
-            [
-                ("Enter", KeyCode::Enter),
-                ("Tab", KeyCode::Tab),
-                ("BackTab", KeyCode::BackTab),
-                ("Backspace", KeyCode::Backspace),
-                ("Delete", KeyCode::Delete),
-                ("Insert", KeyCode::Insert),
-                ("Esc", KeyCode::Esc),
-                ("Left", KeyCode::Left),
-                ("Right", KeyCode::Right),
-                ("Up", KeyCode::Up),
-                ("Down", KeyCode::Down),
-                ("Home", KeyCode::Home),
-                ("End", KeyCode::End),
-                ("PageUp", KeyCode::PageUp),
-                ("PageDown", KeyCode::PageDown),
-            ]
-            .map(|(label, code)| (label.to_string(), key(code))),
-        );
-        keys
-    }
-
-    /// Feed every probe key (and every follow-up key after a prefix such as
-    /// `g` or `d`) through `handle_key` and return the help tag of each
-    /// sequence that does something.
-    fn bound_sequences() -> Vec<String> {
+    #[test]
+    fn arrow_keys_move_cursor_with_count() {
         let app = App::new();
-        let keys = probe_keys();
-        let mut found = Vec::new();
-        let mut prefixes: Vec<(String, Vec<KeyEvent>)> = vec![(String::new(), Vec::new())];
-        while let Some((prefix_tag, prefix_seq)) = prefixes.pop() {
-            for (label, k) in &keys {
-                // After a prefix only plain non-digit characters can complete
-                // the sequence; digits there are motion counts (`d3j`).
-                let follow_up = matches!(k.code, KeyCode::Char(c) if !c.is_ascii_digit())
-                    && k.modifiers == KeyModifiers::NONE;
-                if !prefix_seq.is_empty() && !follow_up {
-                    continue;
-                }
-                let mut state = NormalState::new();
-                for prev in &prefix_seq {
-                    state.handle_key(*prev, &app);
-                }
-                let action = state.handle_key(*k, &app);
-                let tag = format!("{prefix_tag}{label}");
-                if state.pending_count.is_some() {
-                    found.push("count".to_string());
-                } else if state.pending.is_some() || state.pending_find.is_some() {
-                    if ARGUMENT_PREFIXES.contains(&tag.as_str()) {
-                        found.push(tag);
-                    } else {
-                        let mut seq = prefix_seq.clone();
-                        seq.push(*k);
-                        prefixes.push((tag, seq));
-                    }
-                } else if action != Action::Noop {
-                    found.push(tag);
-                }
-            }
-        }
-        found.sort();
-        found.dedup();
-        found
-    }
-
-    #[test]
-    fn key_probe_finds_known_bindings() {
-        let bound = bound_sequences();
-        for tag in [
-            "count", "j", "Ctrl+O", "Tab", "gg", "d", "dj", "guu", "m", "f",
+        let mut state = NormalState::new();
+        for (code, dir) in [
+            (KeyCode::Left, Direction::Left),
+            (KeyCode::Down, Direction::Down),
+            (KeyCode::Up, Direction::Up),
+            (KeyCode::Right, Direction::Right),
         ] {
-            if tag == "d" {
-                assert!(!bound.contains(&tag.to_string()), "`d` is only a prefix");
-            } else {
-                assert!(bound.contains(&tag.to_string()), "probe missed `{tag}`");
+            state.handle_key(key(KeyCode::Char('3')), &app);
+            assert_eq!(
+                state.handle_key(key(code), &app),
+                Action::MoveCursor(dir, 3)
+            );
+        }
+    }
+
+    #[test]
+    fn ctrl_i_jumps_forward() {
+        let app = App::new();
+        let mut state = NormalState::new();
+        assert_eq!(state.handle_key(ctrl_key('i'), &app), Action::JumpForward);
+    }
+
+    #[test]
+    fn pending_keys_shows_whole_sequence() {
+        let app = App::new();
+        let mut state = NormalState::new();
+        feed(&mut state, &app, "gu");
+        assert_eq!(state.pending_keys(), "gu");
+    }
+
+    #[test]
+    fn ctrl_key_after_prefix_cancels_sequence() {
+        let app = App::new();
+        let mut state = NormalState::new();
+        state.handle_key(key(KeyCode::Char('g')), &app);
+        assert_eq!(state.handle_key(ctrl_key('d'), &app), Action::Noop);
+        assert!(state.pending.is_empty());
+    }
+
+    // --- keymap structure ------------------------------------------------
+
+    #[test]
+    fn every_key_notation_parses() {
+        for binding in NORMAL_KEYMAP {
+            for spec in binding.keys {
+                assert!(parse_keys(spec).is_some(), "invalid key notation `{spec}`");
             }
         }
     }
 
     #[test]
-    fn every_normal_key_has_help_entry() {
-        let registry = HelpRegistry::new();
-        let documented: Vec<&str> = registry
-            .by_category(HelpCategory::Normal)
-            .iter()
-            .flat_map(|e| e.tags.iter().copied())
-            .collect();
-        let missing: Vec<String> = bound_sequences()
-            .into_iter()
-            .filter(|tag| !documented.contains(&tag.as_str()))
-            .collect();
-        assert!(
-            missing.is_empty(),
-            "Normal-mode keys without a Normal HelpEntry tag in \
-             cell-sheet-core/src/help/entries.rs: {missing:?}"
-        );
+    fn binding_keys_are_help_tags() {
+        for binding in NORMAL_KEYMAP {
+            for spec in binding.keys {
+                assert!(
+                    binding.help.tags.contains(spec),
+                    "key `{spec}` is not a tag of its help entry, so `:help {spec}` would fail"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn help_entries_are_in_normal_category() {
+        for entry in help_entries() {
+            assert_eq!(
+                entry.category,
+                HelpCategory::Normal,
+                "help entry {:?} is not in the Normal category",
+                entry.tags
+            );
+        }
+    }
+
+    #[test]
+    fn no_key_sequence_shadows_another() {
+        let table = keymap();
+        for (i, (a, _)) in table.iter().enumerate() {
+            for (j, (b, _)) in table.iter().enumerate() {
+                assert!(
+                    i == j || !b.starts_with(a),
+                    "key sequence {a:?} is bound twice or makes {b:?} unreachable"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn registry_includes_keymap_entries() {
+        let registry = HelpRegistry::with_keymap(help_entries());
+        for tag in ["count", "gg", "Ctrl+O", "Tab", ":", "Left", "guu"] {
+            let entry = registry
+                .find(tag)
+                .unwrap_or_else(|| panic!("missing help for `{tag}`"));
+            assert_eq!(entry.category, HelpCategory::Normal, "`{tag}`");
+        }
     }
 }

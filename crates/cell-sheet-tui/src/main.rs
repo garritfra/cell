@@ -267,9 +267,7 @@ fn run_loop(
             if let Some(n) = normal_state.pending_count() {
                 s.push_str(&n.to_string());
             }
-            if let Some(c) = normal_state.pending_op() {
-                s.push(c);
-            }
+            s.push_str(&normal_state.pending_keys());
             if s.is_empty() {
                 None
             } else {

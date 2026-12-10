@@ -42,17 +42,29 @@ impl Default for HelpRegistry {
 }
 
 impl HelpRegistry {
-    /// Build the default registry with all built-in help entries.
+    /// Build a registry with the help entries defined in this crate.
+    ///
+    /// Normal-mode keybindings are not included: their entries live next to
+    /// the bindings in the front end's keymap. Use [`HelpRegistry::with_keymap`]
+    /// to add them.
     pub fn new() -> Self {
         use entries::*;
         Self::from_entries(&[
-            NORMAL_ENTRIES,
             INSERT_ENTRIES,
             VISUAL_ENTRIES,
             COMMAND_ENTRIES,
             FORMULA_ENTRIES,
             MOUSE_ENTRIES,
         ])
+    }
+
+    /// Build the full registry: the front end's keymap entries, followed by
+    /// the entries defined in this crate. Keymap entries come first so that
+    /// they win tag lookups.
+    pub fn with_keymap(keymap: impl IntoIterator<Item = &'static HelpEntry>) -> Self {
+        let mut entries: Vec<&'static HelpEntry> = keymap.into_iter().collect();
+        entries.extend(Self::new().entries);
+        HelpRegistry { entries }
     }
 
     /// Build a registry from multiple static entry slices (one per module).
@@ -160,16 +172,28 @@ mod tests {
     }
 
     #[test]
+    fn with_keymap_puts_keymap_entries_first() {
+        static KEYMAP: HelpEntry = HelpEntry {
+            tags: &["Esc"],
+            category: HelpCategory::Normal,
+            summary: "Keymap Esc",
+            detail: "",
+        };
+        let registry = HelpRegistry::with_keymap([&KEYMAP]);
+        assert_eq!(registry.find("Esc").unwrap().summary, "Keymap Esc");
+        assert!(registry.find(":w").is_some(), "built-in entries kept");
+        assert_eq!(registry.categories()[0], HelpCategory::Normal);
+    }
+
+    #[test]
     fn full_registry_has_expected_tags() {
         let registry = HelpRegistry::new();
-        assert!(registry.find("h").is_some(), "missing h");
-        assert!(registry.find("dd").is_some(), "missing dd");
         assert!(registry.find(":w").is_some(), "missing :w");
         assert!(registry.find(":help").is_some(), "missing :help");
         assert!(registry.find("SUM").is_some(), "missing SUM");
         assert!(registry.find("IF").is_some(), "missing IF");
         assert!(registry.find("Esc").is_some(), "missing Esc");
-        assert!(registry.find("v").is_some(), "missing v");
+        assert!(registry.find("v-visual").is_some(), "missing v-visual");
         assert!(
             registry.find(":set delimiter").is_some(),
             "missing :set delimiter"
@@ -192,8 +216,6 @@ mod tests {
             registry.find("mouse-bypass").is_some(),
             "missing mouse-bypass"
         );
-        assert!(registry.find(">").is_some(), "missing >");
-        assert!(registry.find("<").is_some(), "missing <");
         assert!(registry.find(":set width").is_some(), "missing :set width");
         assert!(
             registry.find(":set width=auto").is_some(),

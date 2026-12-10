@@ -72,21 +72,30 @@ errors.
 ### Modes (`cell-sheet-tui`)
 
 Each mode has its own input handler under `crates/cell-sheet-tui/src/mode/`:
-`normal.rs` (with multi-key sequence support like `gg`, `dd`), `insert.rs`,
-`visual.rs`, `command.rs` (`:` commands and `/` search), and `help.rs` (the
-modal help viewer entered via `:help`). Add new key sequences in the
-appropriate mode handler rather than threading them through `app.rs`.
+`normal.rs`, `insert.rs`, `visual.rs`, `command.rs` (`:` commands and `/`
+search), and `help.rs` (the modal help viewer entered via `:help`). Add new
+key sequences in the appropriate mode handler rather than threading them
+through `app.rs`.
+
+Normal mode is table-driven. `normal.rs` is a small engine (counts, Esc,
+argument keys like `m{a-z}`) that looks keys up in `NORMAL_KEYMAP` in
+`mode/normal/keymap.rs`. Each `Binding` has its key sequences in help-tag
+notation (`"gg"`, `"Ctrl+O"`, `"Left"`), a handler that receives the typed
+`Count`, and a required `help: HelpEntry`. To add a Normal-mode key, add a
+`Binding`. The compiler rejects a binding without help, and tests reject
+keys that are not tags of their help entry or that shadow another binding.
 
 ### Help system (`cell-sheet-core::help`)
 
 The in-app help screen and `:help <topic>` are data-driven. `HelpRegistry`
 (in `crates/cell-sheet-core/src/help/mod.rs`) is built from the static
 slices in `crates/cell-sheet-core/src/help/entries.rs`
-(`NORMAL_ENTRIES`, `INSERT_ENTRIES`, `VISUAL_ENTRIES`, `COMMAND_ENTRIES`,
-`FORMULA_ENTRIES`). The TUI's `render/help.rs` renders directly from that
-registry — if an entry is missing, the help screen and `:help` will silently
-omit it. Treat `entries.rs` as a first-class part of any user-visible
-change, not as documentation that lags behind.
+(`INSERT_ENTRIES`, `VISUAL_ENTRIES`, `COMMAND_ENTRIES`, `FORMULA_ENTRIES`,
+`MOUSE_ENTRIES`) plus the Normal-mode entries from the TUI keymap, added
+with `HelpRegistry::with_keymap`. The TUI's `render/help.rs` renders
+directly from that registry — if an entry is missing, the help screen and
+`:help` will silently omit it. Treat help entries as a first-class part of
+any user-visible change, not as documentation that lags behind.
 
 ## Conventions
 
@@ -101,10 +110,10 @@ change, not as documentation that lags behind.
   evaluation, parsing, or storage logic belongs in `cell-sheet-core`; new
   rendering, input, or terminal logic belongs in `cell-sheet-tui`.
 - Every user-visible keybinding, `:` command, and built-in formula function
-  must have a corresponding `HelpEntry` in
-  `crates/cell-sheet-core/src/help/entries.rs`. The help renderer reads that
-  registry as its single source of truth — if it isn't there, `:help` will
-  lie to the user.
+  must have a corresponding `HelpEntry`: in its `Binding` for Normal-mode
+  keys, otherwise in `crates/cell-sheet-core/src/help/entries.rs`. The help
+  renderer reads the registry as its single source of truth — if it isn't
+  there, `:help` will lie to the user.
 
 ## Working in this repo as an agent
 
@@ -121,7 +130,9 @@ change, not as documentation that lags behind.
 - **Add a test for any behavior change.** Bug fixes need a regression test
   that fails before the fix and passes after. Prefer tests in
   `cell-sheet-core` whenever possible — they don't need a terminal.
-- **Adding a new keybinding, `:` command, or formula function is a
+- **Adding a Normal-mode key is a one-place change**: a `Binding` in
+  `mode/normal/keymap.rs`, which includes its help entry.
+- **Adding any other keybinding, `:` command, or formula function is a
   two-file change**: the handler/dispatcher (in `mode/*.rs` or
   `formula/functions.rs`) and the matching `HelpEntry` in `help/entries.rs`.
   Skipping the help entry is a regression even if the feature works.
