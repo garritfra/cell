@@ -43,6 +43,7 @@ pub enum InsertAction {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cell_sheet_core::help::{HelpCategory, HelpRegistry};
     use crossterm::event::KeyModifiers;
 
     fn key(code: KeyCode) -> KeyEvent {
@@ -79,5 +80,50 @@ mod tests {
             handle_insert_char(key(KeyCode::Backspace)),
             Some(InsertAction::Backspace)
         );
+    }
+
+    // --- help registry coverage ------------------------------------------
+
+    #[test]
+    fn every_insert_key_has_help_entry() {
+        let app = App::new();
+        let registry = HelpRegistry::new();
+        let documented: Vec<&str> = registry
+            .by_category(HelpCategory::Insert)
+            .iter()
+            .flat_map(|e| e.tags.iter().copied())
+            .collect();
+        let probes = [
+            ("Enter", KeyCode::Enter),
+            ("Tab", KeyCode::Tab),
+            ("BackTab", KeyCode::BackTab),
+            ("Backspace", KeyCode::Backspace),
+            ("Delete", KeyCode::Delete),
+            ("Insert", KeyCode::Insert),
+            ("Esc", KeyCode::Esc),
+            ("Left", KeyCode::Left),
+            ("Right", KeyCode::Right),
+            ("Up", KeyCode::Up),
+            ("Down", KeyCode::Down),
+            ("Home", KeyCode::Home),
+            ("End", KeyCode::End),
+            ("PageUp", KeyCode::PageUp),
+            ("PageDown", KeyCode::PageDown),
+        ];
+        let mut bound = 0;
+        for (label, code) in probes {
+            let k = key(code);
+            if handle_insert_key(k, &app) == Action::Noop && handle_insert_char(k).is_none() {
+                continue;
+            }
+            bound += 1;
+            let suffixed = format!("{label}-insert");
+            assert!(
+                documented.contains(&label) || documented.contains(&suffixed.as_str()),
+                "Insert-mode key `{label}` has no Insert HelpEntry tag \
+                 (`{label}` or `{suffixed}`) in cell-sheet-core/src/help/entries.rs"
+            );
+        }
+        assert!(bound > 0, "probe found no bound Insert-mode keys");
     }
 }
