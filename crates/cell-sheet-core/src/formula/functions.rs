@@ -1,6 +1,7 @@
 use crate::formula::ast::Expr;
 use crate::formula::eval::eval_expr_at;
 use crate::model::{CellError, CellPos, CellValue, Sheet};
+use crate::visual::{SparklineKind, Visualization};
 
 /// Receives every argument already evaluated, with ranges flattened into
 /// their individual cell values.
@@ -47,6 +48,8 @@ pub static BUILTINS: FunctionRegistry = FunctionRegistry {
         ("MAX", BuiltIn::Eager(fn_max)),
         ("ROUND", BuiltIn::Eager(fn_round)),
         ("IF", BuiltIn::Lazy(fn_if_at)),
+        ("BAR", BuiltIn::Eager(fn_bar)),
+        ("SPARKLINE", BuiltIn::Lazy(fn_sparkline)),
     ],
 };
 
@@ -59,6 +62,7 @@ fn collect_numbers(values: &[CellValue]) -> Result<Vec<f64>, CellError> {
             CellValue::Empty => {}
             CellValue::Text(_) => {}
             CellValue::Bool(_) => {}
+            CellValue::Visual(_) => {}
         }
     }
     Ok(nums)
@@ -154,6 +158,71 @@ pub fn fn_round(args: &[CellValue]) -> CellValue {
     };
     let factor = 10f64.powi(digits as i32);
     CellValue::Number((n * factor).round() / factor)
+}
+
+/// `BAR(value, [max])` — a width-independent horizontal bar.
+pub fn fn_bar(args: &[CellValue]) -> CellValue {
+    if let Some(CellValue::Error(e)) = args.iter().find(|v| matches!(v, CellValue::Error(_))) {
+        return CellValue::Error(e.clone());
+    }
+    let (value, max) = match args {
+        [CellValue::Number(value)] => (*value, 1.0),
+        [CellValue::Number(value), CellValue::Number(max)] => (*value, *max),
+        _ => return CellValue::Error(CellError::Value),
+    };
+    if !value.is_finite() || !max.is_finite() || max <= 0.0 {
+        return CellValue::Error(CellError::Value);
+    }
+    CellValue::Visual(Visualization::Bar { value, max })
+}
+
+/// `SPARKLINE(data, [kind], [min, max])` — keep options out of range flattening.
+pub fn fn_sparkline(args: &[Expr], sheet: &Sheet, home: CellPos) -> CellValue {
+    use crate::formula::eval::eval_args_flat;
+
+    if !matches!(args.len(), 1 | 2 | 4) {
+        return CellValue::Error(CellError::Value);
+    }
+    let kind = if args.len() >= 2 {
+        match eval_expr_at(&args[1], sheet, home) {
+            CellValue::Text(name) => match SparklineKind::parse(&name) {
+                Some(kind) => kind,
+                None => return CellValue::Error(CellError::Value),
+            },
+            CellValue::Error(e) => return CellValue::Error(e),
+            _ => return CellValue::Error(CellError::Value),
+        }
+    } else {
+        SparklineKind::Column
+    };
+    let bounds = if args.len() == 4 {
+        let min = eval_expr_at(&args[2], sheet, home);
+        let max = eval_expr_at(&args[3], sheet, home);
+        match (min, max) {
+            (CellValue::Number(min), CellValue::Number(max))
+                if min.is_finite()
+                    && max.is_finite()
+                    && min < max
+                    && kind != SparklineKind::WinLoss =>
+            {
+                Some((min, max))
+            }
+            (CellValue::Error(e), _) | (_, CellValue::Error(e)) => return CellValue::Error(e),
+            _ => return CellValue::Error(CellError::Value),
+        }
+    } else {
+        None
+    };
+    let values = match eval_args_flat(&args[..1], sheet, home).and_then(|v| collect_numbers(&v)) {
+        Ok(values) if !values.is_empty() && values.iter().all(|n| n.is_finite()) => values,
+        Ok(_) => return CellValue::Error(CellError::Value),
+        Err(e) => return CellValue::Error(e),
+    };
+    CellValue::Visual(Visualization::Sparkline {
+        values,
+        kind,
+        bounds,
+    })
 }
 
 #[cfg(test)]

@@ -1,0 +1,85 @@
+# cell v1
+
+size 9 9
+
+col-width 0 12
+col-width 1 7
+col-width 2 7
+col-width 3 7
+col-width 4 7
+col-width 5 12
+col-width 6 10
+col-width 7 12
+col-width 8 8
+
+label A0 = "Series"
+label B0 = "Week 1"
+label C0 = "Week 2"
+label D0 = "Week 3"
+label E0 = "Week 4"
+label F0 = "Latest / 100"
+label G0 = "Columns"
+label H0 = "Line"
+label I0 = "Win/loss"
+
+label A1 = "Growing"
+let B1 = 10
+let C1 = 35
+let D1 = 60
+let E1 = 90
+formula F1 = =BAR(E2,100)
+formula G1 = =SPARKLINE(B2:E2,"column",0,100)
+formula H1 = =SPARKLINE(B2:E2,"line",0,100)
+formula I1 = =SPARKLINE(B2:E2,"winloss")
+
+label A2 = "Mixed"
+let B2 = 50
+let C2 = -20
+let D2 = 0
+let E2 = 25
+formula F2 = =BAR(E3,100)
+formula G2 = =SPARKLINE(B3:E3,"column",0,100)
+formula H2 = =SPARKLINE(B3:E3,"line",0,100)
+formula I2 = =SPARKLINE(B3:E3,"winloss")
+
+label A3 = "Steady"
+let B3 = 50
+let C3 = 50
+let D3 = 50
+let E3 = 50
+formula F3 = =BAR(E4,100)
+formula G3 = =SPARKLINE(B4:E4,"column",0,100)
+formula H3 = =SPARKLINE(B4:E4,"line",0,100)
+formula I3 = =SPARKLINE(B4:E4,"winloss")
+
+label A4 = "Declining"
+let B4 = 95
+let C4 = 70
+let D4 = 40
+let E4 = 10
+formula F4 = =BAR(E5,100)
+formula G4 = =SPARKLINE(B5:E5,"column",0,100)
+formula H4 = =SPARKLINE(B5:E5,"line",0,100)
+formula I4 = =SPARKLINE(B5:E5,"winloss")
+
+label A5 = "Volatile"
+let B5 = -25
+let C5 = 80
+let D5 = -10
+let E5 = 65
+formula F5 = =BAR(E6,100)
+formula G5 = =SPARKLINE(B6:E6,"column",0,100)
+formula H5 = =SPARKLINE(B6:E6,"line",0,100)
+formula I5 = =SPARKLINE(B6:E6,"winloss")
+
+label A6 = "Peak"
+let B6 = 15
+let C6 = 100
+let D6 = 55
+let E6 = 30
+formula F6 = =BAR(E7,100)
+formula G6 = =SPARKLINE(B7:E7,"column",0,100)
+formula H6 = =SPARKLINE(B7:E7,"line",0,100)
+formula I6 = =SPARKLINE(B7:E7,"winloss")
+
+label A8 = ":help charts"

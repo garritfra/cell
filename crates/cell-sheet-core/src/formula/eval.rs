@@ -42,7 +42,7 @@ fn cell_value_to_number(v: &CellValue) -> Result<f64, CellError> {
         CellValue::Empty => Ok(0.0),
         CellValue::Bool(b) => Ok(if *b { 1.0 } else { 0.0 }),
         CellValue::Error(e) => Err(e.clone()),
-        CellValue::Text(_) => Err(CellError::Value),
+        CellValue::Text(_) | CellValue::Visual(_) => Err(CellError::Value),
     }
 }
 
@@ -121,6 +121,7 @@ pub(crate) fn eval_expr_at(expr: &Expr, sheet: &Sheet, home: CellPos) -> CellVal
                             a.to_lowercase() == b.to_lowercase()
                         }
                         (CellValue::Bool(a), CellValue::Bool(b)) => a == b,
+                        (CellValue::Visual(a), CellValue::Visual(b)) => a == b,
                         (CellValue::Empty, CellValue::Empty) => true,
                         // Mixed types are unequal rather than an error.
                         _ => false,
@@ -165,7 +166,7 @@ pub(crate) fn eval_expr_at(expr: &Expr, sheet: &Sheet, home: CellPos) -> CellVal
 }
 
 /// Evaluate function arguments, expanding each range into its cell values.
-fn eval_args_flat(
+pub(crate) fn eval_args_flat(
     args: &[Expr],
     sheet: &Sheet,
     home: CellPos,

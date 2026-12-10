@@ -33,6 +33,7 @@ impl fmt::Display for CellError {
 #[derive(Debug, Clone, PartialEq)]
 pub enum CellValue {
     Number(f64),
+    Visual(crate::visual::Visualization),
     Text(String),
     Bool(bool),
     Error(CellError),
@@ -50,6 +51,7 @@ impl fmt::Display for CellValue {
                 }
             }
             CellValue::Text(s) => write!(f, "{}", s),
+            CellValue::Visual(v) => write!(f, "{v}"),
             CellValue::Bool(b) => write!(f, "{}", if *b { "TRUE" } else { "FALSE" }),
             CellValue::Error(e) => write!(f, "{}", e),
             CellValue::Empty => write!(f, ""),
