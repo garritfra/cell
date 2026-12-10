@@ -92,6 +92,26 @@ impl VisualState {
                 self.pending_count = None;
                 Action::YankRange { start, end }
             }
+            KeyCode::Char('Y') => {
+                self.pending_count = None;
+                let end = if self.kind == VisualKind::Line {
+                    (
+                        end.0,
+                        app.sheet
+                            .col_count
+                            .saturating_sub(1)
+                            .max(self.anchor.1)
+                            .max(app.cursor.1),
+                    )
+                } else {
+                    end
+                };
+                Action::FillRange {
+                    source: self.anchor,
+                    start,
+                    end,
+                }
+            }
             KeyCode::Char('u') => {
                 self.pending_count = None;
                 Action::CaseOpRange {
@@ -195,6 +215,45 @@ mod tests {
                 end: (1, 1)
             }
         );
+    }
+
+    #[test]
+    fn shift_y_fills_from_anchor_in_either_direction() {
+        for kind in [VisualKind::Character, VisualKind::Block] {
+            for (anchor, cursor) in [((1, 1), (3, 3)), ((3, 3), (1, 1))] {
+                let mut app = App::new();
+                app.cursor = cursor;
+                let mut state = VisualState::new(anchor, kind);
+                state.handle_key(key(KeyCode::Char('3')), &app);
+                assert_eq!(
+                    state.handle_key(key(KeyCode::Char('Y')), &app),
+                    Action::FillRange {
+                        source: anchor,
+                        start: (1, 1),
+                        end: (3, 3),
+                    }
+                );
+                assert!(state.pending_count.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn shift_y_line_fill_has_finite_column_bounds() {
+        for (cols, expected_last_col) in [(0, 3), (2, 3), (6, 5)] {
+            let mut app = App::new();
+            app.sheet.col_count = cols;
+            app.cursor = (1, 0);
+            let mut state = VisualState::new((3, 3), VisualKind::Line);
+            assert_eq!(
+                state.handle_key(key(KeyCode::Char('Y')), &app),
+                Action::FillRange {
+                    source: (3, 3),
+                    start: (1, 0),
+                    end: (3, expected_last_col),
+                }
+            );
+        }
     }
 
     #[test]
@@ -326,7 +385,7 @@ mod tests {
     // --- help registry coverage ------------------------------------------
 
     // Keep in sync with the operator arms of `handle_key`: a new key there must be listed here.
-    const VISUAL_OPERATOR_KEYS: &[&str] = &["c", "d", "y", "u", "U", "~", "Esc"];
+    const VISUAL_OPERATOR_KEYS: &[&str] = &["c", "d", "y", "Y", "u", "U", "~", "Esc"];
 
     #[test]
     fn every_visual_operator_has_help_entry() {

@@ -153,10 +153,18 @@ Extend the selection with `hjkl` (or `[count]j` etc.), then:
 | Key      | Action                                                   |
 | -------- | -------------------------------------------------------- |
 | `y`      | Yank selection                                           |
+| `Y`      | Fill selection from the anchor cell (adjust formula references) |
 | `d`      | Delete selection                                         |
 | `c`      | Change selection (clear and enter Insert mode)           |
 | `u` / `U` / `~` | Lowercase / uppercase / toggle case of selection (formula cells skipped) |
 | `Esc`    | Cancel selection                                         |
+
+To fill a formula, start on its cell, press `v`, extend the selection, then press `Y`.
+For example, `=$A2+B$1` in B2 becomes `=$A3+C$1` in C3.
+The `$` components stay fixed. Numbers and text repeat unchanged.
+An empty anchor clears the selection. A non-empty fill can extend the sheet.
+The fill leaves the register unchanged and uses one undo step.
+Visual Line mode (`V`) fills all used columns in the selected rows.
 
 ### Commands
 

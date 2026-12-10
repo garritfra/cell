@@ -74,6 +74,11 @@ pub enum Action {
         start: CellPos,
         end: CellPos,
     },
+    FillRange {
+        source: CellPos,
+        start: CellPos,
+        end: CellPos,
+    },
     Paste(CellPos),
     PasteBefore(CellPos),
     Undo,
