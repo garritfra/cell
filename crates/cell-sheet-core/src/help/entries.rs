@@ -97,6 +97,16 @@ pub static VISUAL_ENTRIES: &[HelpEntry] = &[
                  Press Esc to cancel without changes.",
     },
     HelpEntry {
+        tags: &["r-visual"],
+        category: HelpCategory::Visual,
+        summary: "Replace selection with one character (r{char})",
+        detail: "After r, the next keypress is written into every selected cell,\n\
+                 replacing its content (r0 zeroes the selection). Numbers are\n\
+                 detected as with normal edits. Esc after r cancels and keeps\n\
+                 the selection. One undo step; returns to Normal mode.\n\
+                 To copy the anchor cell across the selection, use :fill.",
+    },
+    HelpEntry {
         tags: &["Esc-visual"],
         category: HelpCategory::Visual,
         summary: "Cancel selection",
