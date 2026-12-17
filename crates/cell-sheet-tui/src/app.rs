@@ -89,7 +89,7 @@ impl App {
             last_grid_layout: None,
             help_scroll: 0,
             help_topic: None,
-            help_registry: HelpRegistry::new(),
+            help_registry: HelpRegistry::with_keymap(crate::mode::normal::help_entries()),
             marks: HashMap::new(),
             jump_list: Vec::new(),
             jump_idx: 0,

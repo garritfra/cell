@@ -149,7 +149,45 @@ pub enum CommandAction {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cell_sheet_core::help::HelpRegistry;
     use crossterm::event::KeyModifiers;
+
+    // Keep in sync with `parse_command`: each new command needs a row here
+    // (help tag, sample input) and a matching HelpEntry in entries.rs.
+    const COMMANDS: &[(&str, &str)] = &[
+        (":q", "q"),
+        (":q!", "q!"),
+        (":w", "w"),
+        (":w", "w out.csv"),
+        (":w!", "w!"),
+        (":w!", "w! out.csv"),
+        (":wq", "wq"),
+        (":e", "e data.csv"),
+        (":sort", "sort A desc"),
+        (":help", "help"),
+        (":help", "help dd"),
+        (":set delimiter", "set delimiter=;"),
+        (":set mouse", "set mouse toggle"),
+        (":set width", "set width=12"),
+        (":set width=auto", "set width=auto"),
+    ];
+
+    #[test]
+    fn every_command_has_help_entry() {
+        let registry = HelpRegistry::new();
+        for (tag, input) in COMMANDS {
+            assert_ne!(
+                parse_command(input),
+                Action::Noop,
+                "sample `:{input}` for `{tag}` is not a command"
+            );
+            let documented = registry.all_entries().iter().any(|e| e.tags.contains(tag));
+            assert!(
+                documented,
+                "command `{tag}` has no HelpEntry tag in cell-sheet-core/src/help/entries.rs"
+            );
+        }
+    }
 
     #[test]
     fn parse_quit() {
