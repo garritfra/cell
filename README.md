@@ -2,7 +2,7 @@
 
 A terminal spreadsheet editor with Vim keybindings, written in Rust.
 
-![cell showing inline bars and column, line, and win/loss sparklines alongside their source data](assets/cell.png)
+![Demo of cell: a budget sheet recalculating live as numbers change, inline sparklines and bars, Vim-style visual block editing with undo, and headless --read, --write, and --eval commands](assets/demo/cell-overview.gif)
 
 ## Install
 

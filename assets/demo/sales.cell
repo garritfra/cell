@@ -1,0 +1,92 @@
+# cell v1
+
+size 10 12
+
+col-width 0 11
+col-width 1 6
+col-width 2 6
+col-width 3 6
+col-width 4 6
+col-width 5 6
+col-width 6 6
+col-width 7 7
+col-width 8 7
+col-width 9 10
+col-width 10 7
+col-width 11 10
+
+label A0 = "Bean & Byte Coffee - H1 sales"
+
+label A1 = "Product"
+label B1 = "Jan"
+label C1 = "Feb"
+label D1 = "Mar"
+label E1 = "Apr"
+label F1 = "May"
+label G1 = "Jun"
+label H1 = "Trend"
+label I1 = "Total"
+label J1 = "Share"
+label K1 = "Audited"
+label L1 = "Status"
+
+label A2 = "Espresso"
+let B2 = 420
+let C2 = 450
+let D2 = 480
+let E2 = 510
+let F2 = 530
+let G2 = 560
+formula I2 = =SUM(B3:G3)
+formula L2 = =IF(K3="","pending","audited ✓")
+
+label A3 = "Latte"
+let B3 = 610
+let C3 = 590
+let D3 = 640
+let E3 = 600
+let F3 = 620
+let G3 = 650
+formula I3 = =SUM(B4:G4)
+formula L3 = =IF(K4="","pending","audited ✓")
+
+label A4 = "Cold brew"
+let B4 = 120
+let C4 = 180
+let D4 = 260
+let E4 = 390
+let F4 = 520
+let G4 = 610
+formula I4 = =SUM(B5:G5)
+formula L4 = =IF(K5="","pending","audited ✓")
+
+label A5 = "Matcha"
+let B5 = 300
+let C5 = 280
+let D5 = 240
+let E5 = 220
+let F5 = 190
+let G5 = 160
+formula I5 = =SUM(B6:G6)
+formula L5 = =IF(K6="","pending","audited ✓")
+
+label A6 = "Croissant"
+let B6 = 350
+let C6 = 410
+let D6 = 330
+let E6 = 450
+let F6 = 380
+let G6 = 470
+formula I6 = =SUM(B7:G7)
+formula L6 = =IF(K7="","pending","audited ✓")
+
+label A7 = "Total"
+formula B7 = =SUM(B3:B7)
+formula C7 = =SUM(C3:C7)
+formula D7 = =SUM(D3:D7)
+formula E7 = =SUM(E3:E7)
+formula F7 = =SUM(F3:F7)
+formula G7 = =SUM(G3:G7)
+formula I7 = =SUM(I3:I7)
+
+label A9 = "Avg / month"
