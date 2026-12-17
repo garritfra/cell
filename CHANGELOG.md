@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## [0.6.1](https://github.com/garritfra/cell/compare/v0.6.0...v0.6.1) - 2026-12-17
+
+### Other
+
+- replace README screenshot with an overview demo video ([#157](https://github.com/garritfra/cell/pull/157))
+
 ## [0.6.0](https://github.com/garritfra/cell/compare/v0.5.3...v0.6.0) - 2026-12-17
 
 ### Added
